@@ -61,6 +61,45 @@ const STATUS_BADGE: Record<string, { cls: string; label: string }> = {
   snag_reopened: { cls: 'bg-red-50 text-red-700 border border-red-200', label: '✕ Snag / Revisit' },
 };
 
+// Supabase Storage rejects files above the bucket limit with
+// "The object exceeded the maximum allowed size". Images are compressed
+// client-side; other files are checked against this limit before upload.
+const MAX_FILE_MB = 50;
+const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
+
+const isCompressibleImage = (file: File) =>
+  file.type.startsWith('image/') && !/gif|svg|heic|heif/i.test(file.type);
+
+const compressImage = (file: File, maxDim = 1920, quality = 0.8): Promise<File> =>
+  new Promise((resolve) => {
+    if (!isCompressibleImage(file)) return resolve(file);
+    const img = new window.Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => {
+        URL.revokeObjectURL(url);
+        if (!blob || blob.size >= file.size) return resolve(file);
+        const name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+        resolve(new File([blob], name, { type: 'image/jpeg' }));
+      }, 'image/jpeg', quality);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+
+const formatMB = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+
+/** Returns an error message for the first non-image file that is too large. */
+const findOversizedFile = (list: File[]): string | null => {
+  const big = list.find(f => !isCompressibleImage(f) && f.size > MAX_FILE_BYTES);
+  return big ? `"${big.name}" is ${formatMB(big.size)}. Maximum allowed size is ${MAX_FILE_MB} MB per file. Please compress or split it and try again.` : null;
+};
+
 const PROJECT_TABLE_COLUMNS = [
   { label: 'Job ID', key: 'job_id' },
   { label: 'Customer', key: 'customer_name' },
@@ -194,15 +233,24 @@ function ModularProjectsContent() {
     setFiles(prev => ({ ...prev, [bucket]: prev[bucket].filter((_, i) => i !== idx) }));
   };
 
-  const uploadDoc = async (projectId: string, bucket: DocBucket, file: File) => {
+  const uploadDoc = async (projectId: string, bucket: DocBucket, original: File) => {
+    const file = await compressImage(original);
+    if (file.size > MAX_FILE_BYTES) {
+      throw new Error(`"${original.name}" is ${formatMB(file.size)}. Maximum allowed size is ${MAX_FILE_MB} MB per file.`);
+    }
     // Sanitize the file name to remove special characters and spaces
     const safeFileName = file.name.replace(/[^a-zA-Z0-9.\-_]/g, '_');
     const path = `${projectId}/${bucket}/${Date.now()}_${safeFileName}`;
     
     const { error: upErr } = await supabase.storage
       .from('modular-project-docs')
-      .upload(path, file, { upsert: false });
-    if (upErr) throw upErr;
+      .upload(path, file, { upsert: false, contentType: file.type || undefined });
+    if (upErr) {
+      if (/maximum allowed size/i.test(upErr.message)) {
+        throw new Error(`"${original.name}" (${formatMB(file.size)}) is larger than the storage limit. Please upload a smaller file.`);
+      }
+      throw upErr;
+    }
 
     const { data: urlData } = supabase.storage.from('modular-project-docs').getPublicUrl(path);
 
@@ -245,9 +293,16 @@ function ModularProjectsContent() {
       return;
     }
 
+    const sizeError = findOversizedFile(Object.values(files).flat());
+    if (sizeError) {
+      setErrorMsg(sizeError);
+      return;
+    }
+
     setSaving(true);
     setErrorMsg('');
 
+    let createdProjectId: string | null = null;
     try {
       const { data: inserted, error } = await supabase
         .from('modular_projects')
@@ -271,6 +326,7 @@ function ModularProjectsContent() {
       if (error) throw error;
 
       const projectId = inserted.id;
+      createdProjectId = projectId;
       const uploadTasks: Promise<void>[] = [];
       (Object.keys(files) as DocBucket[]).forEach(bucket => {
         files[bucket].forEach(file => uploadTasks.push(uploadDoc(projectId, bucket, file)));
@@ -282,6 +338,21 @@ function ModularProjectsContent() {
       fetchProjects(clientData.id);
       setActiveTab('list');
     } catch (error: any) {
+      // Roll back the half-created project so a failed upload doesn't leave an empty entry.
+      if (createdProjectId) {
+        try {
+          const { data: docs } = await supabase
+            .from('modular_project_documents').select('file_url').eq('project_id', createdProjectId);
+          const paths = (docs || [])
+            .map((d: any) => d.file_url.split('/modular-project-docs/')[1])
+            .filter(Boolean);
+          if (paths.length) await supabase.storage.from('modular-project-docs').remove(paths);
+          await supabase.from('modular_project_documents').delete().eq('project_id', createdProjectId);
+          await supabase.from('modular_projects').delete().eq('id', createdProjectId);
+        } catch (cleanupErr) {
+          console.error('Rollback failed:', cleanupErr);
+        }
+      }
       setErrorMsg('Error submitting project: ' + error.message);
     } finally {
       setSaving(false);
@@ -333,6 +404,12 @@ function ModularProjectsContent() {
     const finalPhotosCount = editExistingDocs.filter(d => d.doc_type === 'site_photos').length + editNewFiles.site_photos.length;
     if (finalPhotosCount === 0) {
       setErrorMsg('At least one site photo is required for the project.');
+      return;
+    }
+
+    const editSizeError = findOversizedFile(Object.values(editNewFiles).flat());
+    if (editSizeError) {
+      setErrorMsg(editSizeError);
       return;
     }
 
