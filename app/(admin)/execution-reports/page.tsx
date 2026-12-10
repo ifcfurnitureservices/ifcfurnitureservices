@@ -41,6 +41,7 @@ import {
   AlertTriangle,
   AlertCircle
 } from 'lucide-react';
+import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
 
 /* ─── Utilities ────────────────────────────────────────────────────────────── */
 const fmtHuman = (ms: number) => {
@@ -147,6 +148,7 @@ function DonutRing({ value, total, colorFrom, colorTo, gradientId, trackColor = 
 export default function ExecutionReportsPage() {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
+  const { processSingleFile, FileUploadModals } = useFileUploadGuard();
 
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [execMap, setExecMap] = useState<Record<string, ExecRow>>({});
@@ -453,8 +455,10 @@ export default function ExecutionReportsPage() {
   const activeExec = activeId ? execMap[activeId] : undefined;
 
   /* ── MANUAL PHOTO UPLOAD (Local State until submitted) ── */
-  const uploadPhotoLocal = async (type: 'before' | 'after' | 'signature', file: File, replaceIndex?: number) => {
+  const uploadPhotoLocal = async (type: 'before' | 'after' | 'signature', rawFile: File, replaceIndex?: number) => {
     if (!activeOrder) return;
+    const file = await processSingleFile(rawFile);
+    if (!file) return;
     const slotKey = type === 'signature' ? 'signature' : replaceIndex !== undefined ? `${type}-${replaceIndex}` : `${type}-new`;
     setUploadingSlot(slotKey);
 
@@ -1026,7 +1030,8 @@ export default function ExecutionReportsPage() {
                   {/* Manual Photo Uploads */}
                   <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
                     <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1.5 mb-1"><ImageIcon size={14} className="text-purple-500" /> Evidence Upload</h3>
-                    <p className="text-[11px] text-gray-400 mb-5">Upload photos received from the technician. A minimum of 2 photos are required for both before and after.</p>
+                    <p className="text-[11px] text-gray-400 mb-3">Upload photos received from the technician. A minimum of 2 photos are required for both before and after.</p>
+                    <UploadLimitNotice text="Upload images under 50 MB" className="mb-4" />
 
                     {[ { type: 'before', title: 'Before Work', arr: localBeforePhotos }, { type: 'after', title: 'After Completion', arr: localAfterPhotos } ].map(({ type, title, arr }) => {
                       const slots = Math.max(arr.length, 2);
@@ -1089,6 +1094,7 @@ export default function ExecutionReportsPage() {
                   {/* Manual Signature Upload */}
                   <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
                     <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-1.5"><PenLine size={14} className="text-[#8ED26B]" /> Signature Upload</h3>
+                    <UploadLimitNotice text="Upload signature image under 50 MB" className="mb-4" />
 
                     {localSignature ? (
                       <div className="flex flex-col items-start gap-3 bg-gray-50 p-4 border border-gray-200 rounded-xl inline-block">
@@ -1108,7 +1114,7 @@ export default function ExecutionReportsPage() {
                           <>
                             <UploadCloud size={24} className="text-gray-400 mb-2" />
                             <span className="text-sm font-bold text-gray-600">Click to Upload Signature</span>
-                            <span className="text-[10px] text-gray-400 mt-1">PNG, JPG up to 5MB</span>
+                            <span className="text-[10px] text-gray-400 mt-1">PNG, JPG under 50 MB</span>
                           </>
                         )}
                         <input type="file" accept="image/*" className="hidden" onChange={(e) => { if (e.target.files?.[0]) uploadPhotoLocal('signature', e.target.files[0]); e.target.value = ''; }} />
@@ -1302,6 +1308,8 @@ export default function ExecutionReportsPage() {
           </div>
         </div>
       )}
+
+      {FileUploadModals}
 
       <style jsx global>{`
         html, body {

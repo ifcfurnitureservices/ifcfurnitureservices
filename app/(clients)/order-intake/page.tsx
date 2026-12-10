@@ -10,6 +10,7 @@ import {
   FileQuestion, User, ClipboardList, FileSpreadsheet, FileDown,
   Filter, ChevronLeft, ChevronRight, ArrowUpDown
 } from 'lucide-react';
+import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
 
 type Tab = 'list' | 'create';
 type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'cancelled';
@@ -179,6 +180,7 @@ function ClientOrdersContent() {
   const supabase = createClient();
   const searchParams = useSearchParams();
   const urlStatus = searchParams.get('status');
+  const { processSingleFile, FileUploadModals } = useFileUploadGuard();
 
   const [clientData, setClientData] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -767,9 +769,14 @@ function ClientOrdersContent() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+    const file = await processSingleFile(rawFile);
+    if (!file) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
@@ -899,22 +906,25 @@ function ClientOrdersContent() {
               <FileQuestion size={15} className="text-gray-400" />
               Sample Format
             </button>
-            <label className="cursor-pointer">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={handleFileUpload}
-                disabled={uploading}
-                className="hidden"
-              />
-              <span className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition shadow-sm
-                bg-white text-gray-700 hover:bg-gray-50 border border-gray-200
-                ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
-                <Upload size={15} className="text-gray-400" />
-                Bulk Import (.xlsx)
-              </span>
-            </label>
+            <div className="flex flex-col items-end gap-1">
+              <UploadLimitNotice variant="compact" text="Upload document under 50 MB" />
+              <label className="cursor-pointer">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleFileUpload}
+                  disabled={uploading}
+                  className="hidden"
+                />
+                <span className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition shadow-sm
+                  bg-white text-gray-700 hover:bg-gray-50 border border-gray-200
+                  ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
+                  <Upload size={15} className="text-gray-400" />
+                  Bulk Import (.xlsx)
+                </span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -1604,6 +1614,8 @@ function ClientOrdersContent() {
           </div>
         </div>
       )}
+
+      {FileUploadModals}
 
       <style jsx global>{`
         html, body {

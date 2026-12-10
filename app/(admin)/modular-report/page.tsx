@@ -10,6 +10,7 @@ import {
   Hash, User, CalendarDays, PenLine, ImageIcon, Edit, Save, Activity, CheckCircle2, Video, AlertTriangle,
   Filter, ClipboardList, XCircle, ChevronDown
 } from 'lucide-react';
+import { UploadLimitNotice, UploadRemainingBadge, useFileUploadGuard } from '@/app/components/FileUploadHelper';
 
 // ══════════════════════════════════════════
 // Types & constants
@@ -67,6 +68,7 @@ function ModularAdminContent() {
   const supabase = createClient();
   const searchParams = useSearchParams();
   const urlStatus = searchParams.get('status');
+  const { processFiles, processSingleFile, FileUploadModals } = useFileUploadGuard();
 
   const [adminData, setAdminData] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -459,14 +461,17 @@ function ModularAdminContent() {
   };
 
   // Multiple Product Photos Implementation
-  const handleAdminProductPhotosChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAdminProductPhotosChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const newPhotos = Array.from(files).map((file) => ({
-      file,
-      preview: URL.createObjectURL(file)
-    }));
-    setAdminTaskProductPhotos((prev) => [...prev, ...newPhotos]);
+    const validFiles = await processFiles(files, adminTaskProductPhotos.map((p) => p.file));
+    if (validFiles.length > 0) {
+      const newPhotos = validFiles.map((file) => ({
+        file,
+        preview: URL.createObjectURL(file)
+      }));
+      setAdminTaskProductPhotos((prev) => [...prev, ...newPhotos]);
+    }
     e.target.value = '';
   };
 
@@ -1389,7 +1394,8 @@ function ModularAdminContent() {
                  <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
                    <MapPin size={14} className="text-[#8ED26B]" /> Manual Check-in
                  </h3>
-                 <p className="text-[11px] text-gray-400 mb-4">Upload morning check-in proofs manually on behalf of the executor.</p>
+                 <p className="text-[11px] text-gray-400 mb-3">Upload morning check-in proofs manually on behalf of the executor.</p>
+                 <UploadLimitNotice text="Upload images under 50 MB" className="mb-4" />
                  
                  {manageCheckedInToday && existingCheckin && (
                    <div className="mb-5 p-4 bg-green-50 border border-green-200 rounded-xl">
@@ -1417,25 +1423,31 @@ function ModularAdminContent() {
 
                  <div className="grid grid-cols-2 gap-4 mb-5">
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">Selfie Photo</label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Selfie Photo</label>
+                        <UploadRemainingBadge files={[adminSelfie]} />
+                      </div>
                       <label className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:border-[#8ED26B] hover:bg-[#f4fcf0]/50 overflow-hidden relative bg-gray-50 transition-colors">
                         {adminSelfie ? (
                           <img src={URL.createObjectURL(adminSelfie)} alt="Selfie" className="w-full h-full object-cover" />
                         ) : (
                           <><Camera size={24} className="text-gray-400 mb-2" /><span className="text-[10px] text-gray-500 font-bold">Select File</span></>
                         )}
-                        <input type="file" accept="image/*" onChange={(e) => setAdminSelfie(e.target.files?.[0] || null)} className="hidden" />
+                        <input type="file" accept="image/*" onChange={async (e) => { const valid = await processSingleFile(e.target.files?.[0]); if (valid) setAdminSelfie(valid); e.target.value = ''; }} className="hidden" />
                       </label>
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">Site Photo</label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Site Photo</label>
+                        <UploadRemainingBadge files={[adminSitePhoto]} />
+                      </div>
                       <label className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:border-[#8ED26B] hover:bg-[#f4fcf0]/50 overflow-hidden relative bg-gray-50 transition-colors">
                         {adminSitePhoto ? (
                           <img src={URL.createObjectURL(adminSitePhoto)} alt="Site" className="w-full h-full object-cover" />
                         ) : (
                           <><Hammer size={24} className="text-gray-400 mb-2" /><span className="text-[10px] text-gray-500 font-bold">Select File</span></>
                         )}
-                        <input type="file" accept="image/*" onChange={(e) => setAdminSitePhoto(e.target.files?.[0] || null)} className="hidden" />
+                        <input type="file" accept="image/*" onChange={async (e) => { const valid = await processSingleFile(e.target.files?.[0]); if (valid) setAdminSitePhoto(valid); e.target.value = ''; }} className="hidden" />
                       </label>
                     </div>
                  </div>
@@ -1453,7 +1465,8 @@ function ModularAdminContent() {
                  <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
                    <ImageIcon size={14} className="text-purple-500" /> Upload Task Execution
                  </h3>
-                 <p className="text-[11px] text-gray-400 mb-5">Upload a specific task update manually with photos or videos.</p>
+                 <p className="text-[11px] text-gray-400 mb-3">Upload a specific task update manually with photos or videos.</p>
+                 <UploadLimitNotice text="Upload images or videos under 50 MB" className="mb-4" />
                  
                  <div className="space-y-4 mb-5">
                    <div>
@@ -1473,9 +1486,12 @@ function ModularAdminContent() {
                    </div>
                    
                    <div>
-                     <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">
-                       Product Photos (Min 2) * {adminTaskProductPhotos.length > 0 && `— ${adminTaskProductPhotos.length} selected`}
-                     </label>
+                     <div className="flex items-center justify-between gap-2 mb-1.5">
+                       <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">
+                         Product Photos (Min 2) * {adminTaskProductPhotos.length > 0 && `— ${adminTaskProductPhotos.length} selected`}
+                       </label>
+                       <UploadRemainingBadge files={adminTaskProductPhotos.map((p) => p.file)} />
+                     </div>
                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                        {adminTaskProductPhotos.map((photo, idx) => (
                          <div key={idx} className="relative w-full aspect-square rounded-xl overflow-hidden border border-gray-200">
@@ -1501,7 +1517,10 @@ function ModularAdminContent() {
                    </div>
 
                    <div>
-                     <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1.5">Site Video *</label>
+                     <div className="flex items-center justify-between gap-2 mb-1.5">
+                       <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-widest">Site Video *</label>
+                       <UploadRemainingBadge files={[adminTaskVideo]} />
+                     </div>
                      <label className="relative border-2 border-dashed border-gray-300 rounded-xl bg-gray-50 h-28 flex items-center justify-center cursor-pointer hover:border-blue-400 hover:bg-blue-50/50 transition-colors overflow-hidden group">
                        {adminTaskVideo ? (
                          adminTaskVideo.type.includes('video') ? (
@@ -1518,7 +1537,7 @@ function ModularAdminContent() {
                            <span className="text-[10px] font-bold text-gray-500 group-hover:text-blue-600">Site Video</span>
                          </div>
                        )}
-                       <input type="file" accept="video/*, image/*" onChange={e => setAdminTaskVideo(e.target.files?.[0] || null)} className="hidden" />
+                       <input type="file" accept="video/*, image/*" onChange={async e => { const valid = await processSingleFile(e.target.files?.[0]); if (valid) setAdminTaskVideo(valid); e.target.value = ''; }} className="hidden" />
                      </label>
                    </div>
 
@@ -1669,6 +1688,8 @@ function ModularAdminContent() {
           </div>
         </div>
       )}
+
+      {FileUploadModals}
 
       <style jsx global>{`
         html, body {

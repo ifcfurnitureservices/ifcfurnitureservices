@@ -8,6 +8,8 @@ import {
   ClipboardCheck, ClipboardList, Hammer, Wrench, RefreshCcw, Trash2,
   User, CalendarDays, PenLine, UploadCloud, Edit, Save, HelpCircle, XCircle
 } from 'lucide-react';
+import { UploadLimitNotice, UploadRemainingBadge, useFileUploadGuard } from '@/app/components/FileUploadHelper';
+import { formatFileSize } from '@/app/utils/fileCompression';
 
 // ══════════════════════════════════════════
 // Types & constants
@@ -117,6 +119,7 @@ function ModularProjectsContent() {
   const supabase = createClient();
   const searchParams = useSearchParams();
   const urlStatus = searchParams.get('status');
+  const { processFiles, FileUploadModals } = useFileUploadGuard();
 
   const [clientData, setClientData] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -224,9 +227,13 @@ function ModularProjectsContent() {
     setErrorMsg('');
   };
 
-  const handleFilePick = (bucket: DocBucket, list: FileList | null) => {
-    if (!list) return;
-    setFiles(prev => ({ ...prev, [bucket]: [...prev[bucket], ...Array.from(list)] }));
+  const handleFilePick = async (bucket: DocBucket, list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    const validFiles = await processFiles(list, files[bucket]);
+    if (validFiles.length > 0) {
+      setFiles(prev => ({ ...prev, [bucket]: [...prev[bucket], ...validFiles] }));
+    }
+    if (fileRefs[bucket].current) fileRefs[bucket].current.value = '';
   };
 
   const removeFile = (bucket: DocBucket, idx: number) => {
@@ -234,7 +241,7 @@ function ModularProjectsContent() {
   };
 
   const uploadDoc = async (projectId: string, bucket: DocBucket, original: File) => {
-    const file = await compressImage(original);
+    const file = original.size > MAX_FILE_BYTES ? await compressImage(original) : original;
     if (file.size > MAX_FILE_BYTES) {
       throw new Error(`"${original.name}" is ${formatMB(file.size)}. Maximum allowed size is ${MAX_FILE_MB} MB per file.`);
     }
@@ -1065,17 +1072,21 @@ function ModularProjectsContent() {
 
                 {/* Documents */}
                 <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3 flex items-center gap-2">
                     <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Documents
                   </p>
+                  <UploadLimitNotice className="mb-4" />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {DOC_BUCKETS.map(({ key, label, hint, icon: Icon, accept }) => (
                       <div key={key} className="bg-white border border-gray-200 rounded-xl p-4">
-                        <div className="flex items-center gap-2 mb-1">
-                          <Icon size={15} className="text-[#8ED26B]" />
-                          <p className="text-sm font-semibold text-gray-800">
-                            {label} {(key === 'drawings' || key === 'site_photos') && <span className="text-red-400">*</span>}
-                          </p>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Icon size={15} className="text-[#8ED26B] shrink-0" />
+                            <p className="text-sm font-semibold text-gray-800 truncate">
+                              {label} {(key === 'drawings' || key === 'site_photos') && <span className="text-red-400">*</span>}
+                            </p>
+                          </div>
+                          <UploadRemainingBadge files={files[key]} />
                         </div>
                         <p className="text-[11px] text-gray-400 mb-3">{hint}</p>
 
@@ -1094,11 +1105,14 @@ function ModularProjectsContent() {
                         {files[key].length > 0 && (
                           <ul className="mt-3 space-y-1.5">
                             {files[key].map((f, i) => (
-                              <li key={i} className="flex items-center justify-between text-xs text-gray-600 bg-gray-50 rounded-lg px-2.5 py-1.5">
+                              <li key={i} className="flex items-center justify-between gap-2 text-xs text-gray-600 bg-gray-50 rounded-lg px-2.5 py-1.5">
                                 <span className="truncate">{f.name}</span>
-                                <button onClick={() => removeFile(key, i)} className="text-gray-400 hover:text-red-500 ml-2 flex-shrink-0">
-                                  <X size={12} />
-                                </button>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="text-[10px] text-gray-400 font-mono">{formatFileSize(f.size)}</span>
+                                  <button onClick={() => removeFile(key, i)} className="text-gray-400 hover:text-red-500 flex-shrink-0">
+                                    <X size={12} />
+                                  </button>
+                                </div>
                               </li>
                             ))}
                           </ul>
@@ -1360,9 +1374,10 @@ function ModularProjectsContent() {
 
               {/* Edit Documents Section */}
               <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3 flex items-center gap-2">
                   <span className="w-1.5 h-3 rounded-full bg-blue-400" /> Document Management
                 </p>
+                <UploadLimitNotice className="mb-4" />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {DOC_BUCKETS.map(({ key, label, hint, icon: Icon, accept }) => {
                     const bucketExisting = editExistingDocs.filter(d => d.doc_type === key);
@@ -1370,11 +1385,14 @@ function ModularProjectsContent() {
 
                     return (
                       <div key={key} className="bg-white border border-gray-200 rounded-xl p-4">
-                        <div className="flex items-center gap-2 mb-1">
-                          <Icon size={15} className="text-blue-500" />
-                          <p className="text-sm font-semibold text-gray-800">
-                            {label} {(key === 'drawings' || key === 'site_photos') && <span className="text-red-400">*</span>}
-                          </p>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Icon size={15} className="text-blue-500 shrink-0" />
+                            <p className="text-sm font-semibold text-gray-800 truncate">
+                              {label} {(key === 'drawings' || key === 'site_photos') && <span className="text-red-400">*</span>}
+                            </p>
+                          </div>
+                          <UploadRemainingBadge files={bucketNew} />
                         </div>
                         <p className="text-[11px] text-gray-400 mb-3">{hint}</p>
 
@@ -1384,9 +1402,13 @@ function ModularProjectsContent() {
                             type="file"
                             multiple
                             accept={accept}
-                            onChange={e => {
-                              if (!e.target.files) return;
-                              setEditNewFiles(prev => ({ ...prev, [key]: [...prev[key], ...Array.from(e.target.files!)] }));
+                            onChange={async e => {
+                              const picked = e.target.files;
+                              if (!picked || picked.length === 0) return;
+                              const validFiles = await processFiles(picked, editNewFiles[key]);
+                              if (validFiles.length > 0) {
+                                setEditNewFiles(prev => ({ ...prev, [key]: [...prev[key], ...validFiles] }));
+                              }
                               e.target.value = '';
                             }}
                             className="hidden"
@@ -1412,16 +1434,19 @@ function ModularProjectsContent() {
                             ))}
                             {/* New Files */}
                             {bucketNew.map((f, i) => (
-                              <li key={`new-${i}`} className="flex items-center justify-between text-xs text-gray-600 bg-green-50 rounded-lg px-2.5 py-1.5 border border-green-100">
-                                <span className="truncate flex-1 pr-2 text-green-700">{f.name} (New)</span>
-                                <button 
-                                  onClick={() => {
-                                    setEditNewFiles(prev => ({ ...prev, [key]: prev[key].filter((_, idx) => idx !== i) }));
-                                  }} 
-                                  className="text-gray-400 hover:text-red-500 flex-shrink-0"
-                                >
-                                  <X size={12} />
-                                </button>
+                              <li key={`new-${i}`} className="flex items-center justify-between gap-2 text-xs text-gray-600 bg-green-50 rounded-lg px-2.5 py-1.5 border border-green-100">
+                                <span className="truncate flex-1 text-green-700">{f.name} (New)</span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="text-[10px] text-green-600 font-mono">{formatFileSize(f.size)}</span>
+                                  <button 
+                                    onClick={() => {
+                                      setEditNewFiles(prev => ({ ...prev, [key]: prev[key].filter((_, idx) => idx !== i) }));
+                                    }} 
+                                    className="text-gray-400 hover:text-red-500 flex-shrink-0"
+                                  >
+                                    <X size={12} />
+                                  </button>
+                                </div>
                               </li>
                             ))}
                           </ul>
@@ -1457,25 +1482,39 @@ function ModularProjectsContent() {
             
             <div className="p-4 sm:p-6 space-y-6 flex-1">
               <div className="bg-white p-5 rounded-xl border border-gray-200 shadow-sm text-center">
-                <p className="text-sm text-gray-600 mb-5">
+                <UploadLimitNotice className="mb-4 text-left" />
+                <p className="text-sm text-gray-600 mb-4">
                   Upload photos of the completed countertop installation for <span className="font-bold text-gray-900">{countertopTarget.job_id}</span>.
                 </p>
+                <div className="flex items-center justify-between gap-2 mb-2 text-left">
+                  <span className="text-xs font-semibold text-gray-700">Countertop Files</span>
+                  <UploadRemainingBadge files={countertopFiles} />
+                </div>
                 <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-gray-300 hover:border-purple-400 rounded-xl cursor-pointer bg-gray-50 hover:bg-purple-50/50 transition-colors">
                   <UploadCloud size={24} className="text-purple-400 mb-2" />
                   <span className="text-sm font-bold text-gray-700">Choose Photos</span>
-                  <span className="text-[10px] font-semibold text-gray-400 mt-1">Any image or document</span>
+                  <span className="text-[10px] font-semibold text-gray-400 mt-1">Any image or document under 50 MB</span>
                   <input
                     type="file"
                     multiple
                     accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
-                    onChange={e => setCountertopFiles(e.target.files ? Array.from(e.target.files) : [])}
+                    onChange={async e => {
+                      const picked = e.target.files;
+                      if (!picked || picked.length === 0) return;
+                      const validFiles = await processFiles(picked);
+                      setCountertopFiles(validFiles);
+                      e.target.value = '';
+                    }}
                     className="hidden"
                   />
                 </label>
                 {countertopFiles.length > 0 && (
                   <ul className="mt-4 space-y-1.5 text-left">
                     {countertopFiles.map((f, i) => (
-                      <li key={i} className="text-xs font-semibold text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 truncate">{f.name}</li>
+                      <li key={i} className="flex items-center justify-between gap-2 text-xs font-semibold text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+                        <span className="truncate">{f.name}</span>
+                        <span className="text-[10px] text-gray-400 font-mono shrink-0">{formatFileSize(f.size)}</span>
+                      </li>
                     ))}
                   </ul>
                 )}
@@ -1577,6 +1616,8 @@ function ModularProjectsContent() {
           </div>
         </div>
       )}
+
+      {FileUploadModals}
 
       <style jsx global>{`
   html, body {
