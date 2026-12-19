@@ -24,6 +24,7 @@ import {
   LogOut,
   UserMinus
 } from 'lucide-react';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 /* ─── Types ──────────────────────────────────────────────────────────────── */
 type Executor = { id: string; full_name: string; phone?: string | null; role?: string | null; status?: string | null };
@@ -301,20 +302,12 @@ export default function CrmAttendancePage() {
   });
 
   return (
-    <div className="min-h-screen bg-[#f1f5f9] font-sans text-gray-800">
-      {/* ================================= HEADER ================================= */}
-      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-gray-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#8ED26B] flex items-center justify-center shrink-0 shadow-inner">
-              <Activity size={20} className="text-white" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold text-[#5aaa3a] uppercase tracking-wider">CRM Dashboard</p>
-              <h1 className="text-sm sm:text-lg font-black text-gray-900 truncate">Workforce Pulse</h1>
-            </div>
-          </div>
-
+    <div className="font-sans text-gray-800">
+      <main className="max-w-7xl mx-auto">
+        <PageHeader
+          title="Workforce Pulse"
+          subtitle="Executor attendance, shifts and live activity"
+          actions={
           <div className="flex items-center gap-1 sm:gap-2 bg-[#f4fcf0] border border-[#8ED26B]/30 rounded-xl px-2 py-1.5 shrink-0 shadow-inner">
             <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded-lg hover:bg-white hover:shadow-sm text-[#5aaa3a] transition-all">
               <ChevronLeft size={16} />
@@ -326,10 +319,9 @@ export default function CrmAttendancePage() {
               <ChevronRight size={16} />
             </button>
           </div>
-        </div>
-      </header>
+          }
+        />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         {error && (
           <div className="flex items-center gap-2.5 bg-red-50 border border-red-200 text-red-700 text-sm font-semibold px-4 py-3 rounded-xl mb-6 shadow-sm">
             <AlertTriangle size={16} className="shrink-0" /> {error}

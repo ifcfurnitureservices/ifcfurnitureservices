@@ -7,6 +7,8 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, 
   LineChart, Line, CartesianGrid 
 } from 'recharts';
+import ClientPageHeader from '@/app/components/client/ClientPageHeader';
+import OrderTypeTabs from '@/app/components/portal/OrderTypeTabs';
 
 export default function ClientDashboardPage() {
   const router = useRouter();
@@ -84,8 +86,6 @@ export default function ClientDashboardPage() {
   // Theme colors unified to green for charts & avatars (except modular toggle button)
   const themeColor = '#8ED26B';
   const themeBgColor = 'bg-[#f0fce8]';
-  const avatarGradient = 'from-[#8ED26B] to-[#6eb54a] shadow-[#8ED26B]/20';
-  const textGradient = 'from-[#8ED26B] to-[#5a9c3e]';
 
   // 2. Apply Date Filters
   const filteredOrders = useMemo(() => {
@@ -186,11 +186,10 @@ export default function ClientDashboardPage() {
   // Extract name strings for the UI
   const clientNameStr = clientData?.full_name || 'Client';
   const firstName = clientNameStr.split(' ')[0];
-  const initial = firstName.charAt(0).toUpperCase();
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50/50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50/50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading your dashboard...
       </div>
@@ -198,36 +197,17 @@ export default function ClientDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50/50 p-4 sm:p-6 overflow-x-hidden">
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50/50 p-4 sm:p-6 overflow-x-hidden">
       
-      {/* ══ COMPACT ELEGANT HERO & FILTERS ══ */}
-      <div className="mb-6 relative overflow-hidden bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-sm transition-all flex flex-col md:flex-row md:items-center justify-between gap-5">
-        
-        {/* Subtle background glow effects */}
-        <div className={`absolute -top-24 -right-12 w-48 h-48 bg-gradient-to-br from-[#8ED26B]/20 to-transparent rounded-full blur-3xl pointer-events-none transition-colors duration-500`} />
-        <div className="absolute -bottom-24 -left-12 w-48 h-48 bg-gradient-to-tr from-blue-50 to-transparent rounded-full blur-3xl pointer-events-none" />
-
-        {/* Left Side: Avatar & Greeting */}
-        <div className="relative z-10 flex items-center gap-4 sm:gap-5">
-          <div className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br ${avatarGradient} flex items-center justify-center text-white text-2xl font-extrabold shadow-md shrink-0 ring-2 ring-white transition-all duration-500`}>
-            {initial}
-          </div>
-          
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-extrabold text-gray-900 tracking-tight mb-1 flex items-center flex-wrap gap-2">
-              Welcome back,{' '}
-              <span className={`text-transparent bg-clip-text bg-gradient-to-r ${textGradient} transition-all duration-500`}>
-                {firstName}
-              </span>
-            </h1>
-            <p className="text-xs sm:text-sm text-gray-500 font-medium truncate">
-              Here is your performance overview and metrics.
-            </p>
-          </div>
-        </div>
-
+      {/* ══ HEADER & FILTERS ══ */}
+      <ClientPageHeader
+        title={<>Welcome back, <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#8ED26B] to-[#4E9A2E]">{firstName}</span></>}
+        subtitle="Here is your performance overview and metrics."
+        actions={
+          <>
+            <OrderTypeTabs value={activeTab} onChange={setActiveTab} />
         {/* Right Side: Date Filters */}
-        <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-gray-50/80 p-2.5 rounded-2xl border border-gray-200/60 shadow-sm w-full md:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-white p-2 rounded-xl border border-gray-200 shadow-sm w-full lg:w-auto">
           <div className="flex flex-col sm:flex-row items-center gap-2 px-2 w-full">
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <Calendar size={15} className="text-gray-400 shrink-0" />
@@ -259,33 +239,9 @@ export default function ClientDashboardPage() {
             </button>
           )}
         </div>
-      </div>
-
-      {/* ── TOGGLE SWITCH ── */}
-      <div className="flex justify-center md:justify-start mb-6">
-        <div className="flex bg-white p-1.5 rounded-xl shadow-sm border border-gray-200">
-          <button
-            onClick={() => setActiveTab('normal')}
-            className={`flex items-center gap-2 px-6 py-2.5 text-sm font-bold rounded-lg transition-all ${
-              activeTab === 'normal' 
-                ? 'bg-[#8ED26B]/10 text-[#6eb54a] shadow-sm ring-1 ring-[#8ED26B]/20' 
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Box size={16} /> Normal Orders
-          </button>
-          <button
-            onClick={() => setActiveTab('modular')}
-            className={`flex items-center gap-2 px-6 py-2.5 text-sm font-bold rounded-lg transition-all ${
-              activeTab === 'modular' 
-                ? 'bg-emerald-50 text-emerald-600 shadow-sm ring-1 ring-emerald-200' 
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Layers size={16} /> Modular Orders
-          </button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* ══ KPI METRICS GRID ══ */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">

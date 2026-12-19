@@ -658,7 +658,7 @@ export default function CarpenterExecutionPage() {
 
   if (loading || !project) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
         <Loader2 size={40} className="animate-spin text-[#8ED26B]" />
         <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Loading Workspace...</p>
       </div>
@@ -668,10 +668,10 @@ export default function CarpenterExecutionPage() {
   const status = (project.status || 'assigned').toLowerCase(); 
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] font-sans text-gray-800 pb-28">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] font-sans text-gray-800 pb-28">
       
       {/* ── HEADER ── */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
+      <header className="sticky top-16 z-20 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
         <div className="max-w-4xl mx-auto px-4 h-16 sm:h-20 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button onClick={() => router.push('/my-orders')} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200/60 hover:bg-gray-100 text-gray-600 transition-colors">
@@ -1198,7 +1198,7 @@ export default function CarpenterExecutionPage() {
                 )}
 
                 {/* Fixed Bottom Action Bar */}
-                <div className="fixed bottom-0 left-0 right-0 p-4 bg-white/90 backdrop-blur-md border-t border-gray-200 z-30">
+                <div className="fixed bottom-0 left-0 md:left-64 right-0 p-4 bg-white/90 backdrop-blur-md border-t border-gray-200 z-30">
                   <div className="max-w-4xl mx-auto grid grid-cols-2 gap-3">
                     
                     {showSignOff ? (

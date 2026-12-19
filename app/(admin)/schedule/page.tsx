@@ -21,6 +21,7 @@ Phone,
 Pencil,
 Eye,
 } from 'lucide-react';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 export default function OrdersSchedulePage() {
 const supabase = createClient();
@@ -290,16 +291,11 @@ return next;
 };
 
 return (
-<div className="min-h-screen bg-gray-50/50">
-<div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+<div>
+<div className="max-w-7xl mx-auto">
 
 {/* ================================= HEADER ================================= */}
-<div className="mb-8">
-<h1 className="text-2xl font-bold text-gray-900">Orders Schedule</h1>
-<p className="text-sm text-gray-500 mt-1">
-Real-time metrics and executor allotment
-</p>
-</div>
+<PageHeader title="Orders Schedule" subtitle="Real-time metrics and executor allotment" />
 
 {/* ================================= SEARCH & DROPDOWN FILTER ================================= */}
 <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 mb-6 flex flex-col sm:flex-row justify-between items-center gap-4">

@@ -18,6 +18,7 @@ import {
   Phone,
   AlertTriangle
 } from 'lucide-react';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 // Haversine formula — straight-line distance in km
 const getDistanceKm = (lat1: number, lng1: number, lat2: number, lng2: number) => {
@@ -267,6 +268,7 @@ function ExecutorOrdersContent() {
 
   return (
     <main className="flex-1 max-w-[90rem] w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8">
+      <PageHeader title="My Orders" subtitle="Your assigned jobs — open one to view details or start execution" />
 
       {/* ================================= FILTER BAR & ERRORS ================================= */}
       {actionError && (

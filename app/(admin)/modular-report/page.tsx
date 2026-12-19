@@ -11,6 +11,7 @@ import {
   Filter, ClipboardList, XCircle, ChevronDown
 } from 'lucide-react';
 import { UploadLimitNotice, UploadRemainingBadge, useFileUploadGuard } from '@/app/components/FileUploadHelper';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 // ══════════════════════════════════════════
 // Types & constants
@@ -638,19 +639,16 @@ function ModularAdminContent() {
   if (!authChecked) return <Loader2 className="animate-spin mx-auto mt-20 text-[#8ED26B]" size={40} />;
 
   return (
-    <div className="min-h-screen bg-gray-50 overflow-x-hidden pb-16">
+    <div className="overflow-x-hidden pb-16">
       
       {/* Click-away backdrop for dropdowns */}
       {(isStatusOpen || isDateOpen) && (
         <div className="fixed inset-0 z-30" onClick={() => { setIsStatusOpen(false); setIsDateOpen(false); }} />
       )}
 
-      <div className="max-w-[96rem] mx-auto px-4 sm:px-6 py-8">
+      <div className="max-w-[96rem] mx-auto">
 
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold text-gray-900">Modular Interior Installation — Admin</h1>
-          <p className="text-sm text-gray-500 mt-1">Validate projects, assign teams, and track progress to close-out</p>
-        </div>
+        <PageHeader title="Modular Interior Installation" subtitle="Validate projects, assign teams, and track progress to close-out" eyebrow="Modular · Admin" />
 
         {successMsg && (
           <div className="mb-5 flex items-center gap-3 px-4 py-3 bg-green-50 border border-green-200 rounded-xl text-sm text-green-700 font-medium">
@@ -1707,7 +1705,7 @@ function ModularAdminContent() {
 export default function ModularAdminPage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-8rem)] bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading module...
       </div>

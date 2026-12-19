@@ -1,6 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { KeyRound, UserCheck, Users, MoveRight, ShieldCheck } from 'lucide-react';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 export default function AdminSettingsPage() {
   const router = useRouter();
@@ -30,7 +31,7 @@ export default function AdminSettingsPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex flex-col items-center justify-center p-6 relative overflow-hidden">
+    <div className="relative overflow-hidden">
 
       {/* Ambient background glow — adds depth without being loud */}
       <div className="pointer-events-none absolute top-[-10%] left-[10%] w-[500px] h-[500px] rounded-full bg-[#8ED26B]/10 blur-[120px]" />
@@ -46,25 +47,9 @@ export default function AdminSettingsPage() {
         }}
       />
 
-      <div className="relative z-10 w-full max-w-5xl mx-auto">
+      <div className="relative z-10 w-full">
 
-        {/* Refined Header */}
-        <div className="text-center mb-16">
-          <div className="inline-flex items-center gap-2 mb-5 px-4 py-1.5 rounded-full bg-white border border-neutral-100 shadow-sm">
-            <ShieldCheck size={14} className="text-[#6cb149]" strokeWidth={2.5} />
-            <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-neutral-500">
-              Administration
-            </span>
-          </div>
-
-          <h1 className="text-4xl md:text-5xl font-black text-neutral-800 tracking-tighter mb-4">
-            Access Control
-          </h1>
-
-          <p className="text-neutral-400 text-base max-w-md mx-auto leading-relaxed">
-            Select a category below to manage credentials and permissions.
-          </p>
-        </div>
+        <PageHeader title="Access Control" subtitle="Select a category below to manage credentials and permissions." />
 
         {/* Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">

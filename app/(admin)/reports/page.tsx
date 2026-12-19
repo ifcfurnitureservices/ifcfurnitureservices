@@ -10,6 +10,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend
 } from 'recharts';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 type TimeRange = 'monthly' | 'past_month' | 'yearly' | 'custom';
 
@@ -297,7 +298,7 @@ export default function ReportsPage() {
   };
 
   if (loading) {
-    return <div className="min-h-screen bg-gray-50 flex items-center justify-center text-gray-400">Loading Analytics...</div>;
+    return <div className="min-h-[calc(100vh-8rem)] bg-gray-50 flex items-center justify-center text-gray-400">Loading Analytics...</div>;
   }
 
   // ── REUSABLE DONUT CARDS RENDERER ──
@@ -333,41 +334,15 @@ export default function ReportsPage() {
   );
 
   return (
-  <div className="min-h-screen bg-gray-50 pb-12 relative">
-      <div className="max-w-[96rem] mx-auto px-4 sm:px-6 py-6 sm:py-8">
+  <div className="pb-12 relative">
+      <div className="max-w-[96rem] mx-auto">
 
         {/* ── TOP HEADER & CONTROLS ── */}
-        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 mb-10">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Reports & Analytics</h1>
-            <p className="text-sm text-gray-500 mt-1 mb-4">Professional performance insights and data exports</p>
-            
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => handleExport('normal')}
-                disabled={downloading || filteredOrders.length === 0}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shadow-sm text-white disabled:opacity-50"
-                style={{ backgroundColor: COLORS.normal }}
-              >
-                <FileSpreadsheet size={15} /> {downloading ? 'Exporting…' : 'Export Normal Orders'}
-              </button>
-              <button
-                onClick={() => handleExport('modular')}
-                disabled={downloading || filteredModular.length === 0}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shadow-sm text-white disabled:opacity-50"
-                style={{ backgroundColor: COLORS.modular }}
-              >
-                <FileSpreadsheet size={15} /> Export Modular Orders
-              </button>
-            </div>
-            
-            {downloadToast && (
-              <div className="mt-3 flex items-center gap-2 text-xs text-green-600 bg-green-50 px-3 py-1.5 rounded-lg border border-green-100 w-max">
-                <Check size={14} /> {downloadToast}
-              </div>
-            )}
-          </div>
-
+        <PageHeader
+          title="Reports & Analytics"
+          subtitle="Professional performance insights and data exports"
+          actions={
+            <>
           <div className="bg-white p-2 rounded-2xl border border-gray-200 shadow-sm flex flex-col sm:flex-row gap-2 items-center">
             <div className="flex bg-gray-50 rounded-xl p-1 border border-gray-100 w-full sm:w-auto">
               {[
@@ -394,7 +369,33 @@ export default function ReportsPage() {
               </div>
             )}
           </div>
-        </div>
+            </>
+          }
+        >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => handleExport('normal')}
+                disabled={downloading || filteredOrders.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shadow-sm text-white disabled:opacity-50"
+                style={{ backgroundColor: COLORS.normal }}
+              >
+                <FileSpreadsheet size={15} /> {downloading ? 'Exporting…' : 'Export Normal Orders'}
+              </button>
+              <button
+                onClick={() => handleExport('modular')}
+                disabled={downloading || filteredModular.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shadow-sm text-white disabled:opacity-50"
+                style={{ backgroundColor: COLORS.modular }}
+              >
+                <FileSpreadsheet size={15} /> Export Modular Orders
+              </button>
+            </div>
+            {downloadToast && (
+              <div className="mt-3 flex items-center gap-2 text-xs text-green-600 bg-green-50 px-3 py-1.5 rounded-lg border border-green-100 w-max">
+                <Check size={14} /> {downloadToast}
+              </div>
+            )}
+        </PageHeader>
 
         {/* ── NORMAL ORDERS DISTRIBUTION ── */}
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-100 shadow-[0_2px_20px_rgb(0,0,0,0.04)] mb-6 relative overflow-hidden">

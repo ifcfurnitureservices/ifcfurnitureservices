@@ -9,6 +9,7 @@ import {
   Loader2, Calendar, List, FilePlus, Ban, Clock3,
 } from 'lucide-react';
 import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 type Tab = 'list' | 'create';
 type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'cancelled';
@@ -392,6 +393,18 @@ export default function OrderIntakePage() {
     }
   };
 
+  const closeOrderModal = () => {
+    resetForm();
+    setActiveTab('list');
+  };
+
+  // Lock page scroll while the order popup is open
+  useEffect(() => {
+    if (activeTab !== 'create') return;
+    document.body.classList.add('overflow-hidden');
+    return () => document.body.classList.remove('overflow-hidden');
+  }, [activeTab]);
+
   const resetForm = () => {
     setEditingOrder(null);
     const todayStr = new Date().toISOString().split('T')[0];
@@ -638,16 +651,15 @@ export default function OrderIntakePage() {
   };
 
   return (
-    <div className="flex-1 bg-gray-50 min-h-screen">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+    <div className="flex-1">
+      <div className="max-w-7xl mx-auto">
         
         {/* Header & Upload */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Order Management</h1>
-            <p className="text-sm text-gray-500 mt-1">Create, update, and track service orders</p>
-          </div>
-          <div className="flex items-center gap-3">
+        <PageHeader
+          title="Furniture Orders"
+          subtitle="Create, update, and track furniture service orders"
+          actions={
+            <>
             {uploading && (
               <span className="text-xs text-gray-500 flex items-center gap-1.5 bg-gray-100 px-3 py-2 rounded-lg border border-gray-200">
                 <Loader2 size={14} className="animate-spin text-blue-500" /> Processing…
@@ -673,13 +685,14 @@ export default function OrderIntakePage() {
               </label>
             </div>
             <button
-              onClick={() => setActiveTab('create')}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gray-900 text-white text-sm font-semibold hover:bg-black transition shadow-sm"
+              onClick={() => { resetForm(); setActiveTab('create'); }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-white text-sm font-bold transition bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30"
             >
               <Plus size={15} /> Create Order
             </button>
-          </div>
-        </div>
+            </>
+          }
+        />
 
         {/* Generic Alerts */}
         {successMsg && (
@@ -687,7 +700,7 @@ export default function OrderIntakePage() {
             <CheckCircle size={16} className="flex-shrink-0" /> {successMsg}
           </div>
         )}
-        {errorMsg && (
+        {errorMsg && activeTab !== 'create' && (
           <div className="mb-5 flex items-center gap-3 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
             <AlertCircle size={16} className="flex-shrink-0" /> {errorMsg}
           </div>
@@ -698,29 +711,10 @@ export default function OrderIntakePage() {
 
           {/* Tab bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-200 p-4 gap-4">
-            <div className="flex gap-0">
-              {([
-                { id: 'list',   label: 'Orders List',                               icon: List },
-                { id: 'create', label: editingOrder ? 'Edit Order' : 'Create Order', icon: FilePlus },
-              ] as { id: Tab; label: string; icon: any }[]).map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  onClick={() => { if (id === 'list' && editingOrder) resetForm(); setActiveTab(id); }}
-                  className={`flex items-center gap-2 px-4 sm:px-6 py-3 text-sm font-semibold border-b-2 transition whitespace-nowrap
-                    ${activeTab === id
-                      ? 'border-gray-900 text-gray-900 bg-gray-50'
-                      : 'border-transparent text-gray-500 hover:text-gray-800 hover:bg-gray-50'}`}
-                >
-                  <Icon size={16} />
-                  <span className="hidden sm:inline">{label}</span>
-                  {id === 'list' && (
-                    <span className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold
-                      ${activeTab === 'list' ? 'bg-gray-200 text-gray-800' : 'bg-gray-100 text-gray-600'}`}>
-                      {filtered.length}
-                    </span>
-                  )}
-                </button>
-              ))}
+            <div className="flex items-center gap-2 px-1">
+              <List size={16} className="text-[#8ED26B]" />
+              <h2 className="text-sm font-bold text-gray-900">All Orders</h2>
+              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#8ED26B] text-white">{filtered.length}</span>
             </div>
 
             {/* Status filter chips */}
@@ -743,7 +737,7 @@ export default function OrderIntakePage() {
           {/* ══════════════════════════════════════════
               TAB — ORDERS LIST
           ══════════════════════════════════════════ */}
-          {activeTab === 'list' && (
+          {(
             <div>
               {/* Search bar */}
               <div className="p-4 sm:p-5 border-b border-gray-100">
@@ -885,21 +879,32 @@ export default function OrderIntakePage() {
             </div>
           )}
 
-          {/* ══════════════════════════════════════════
-              TAB — CREATE / EDIT ORDER
-          ══════════════════════════════════════════ */}
+        </div>
+      </div>
+
+      {/* ══ Create / Edit Order Popup ══ */}
           {activeTab === 'create' && (
-            <div className="p-4 sm:p-6 max-w-4xl mx-auto">
+            <div
+              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 backdrop-blur-sm sm:p-4"
+              onMouseDown={e => { if (e.target === e.currentTarget && !saving) closeOrderModal(); }}
+              onKeyDown={e => { if (e.key === 'Escape' && !saving) closeOrderModal(); }}
+            >
+            <div role="dialog" aria-modal="true" tabIndex={-1} autoFocus className="w-full sm:max-w-4xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[96vh] sm:max-h-[92vh] overflow-hidden outline-none">
 
               {/* Form header */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between mb-8 pb-4 border-b border-gray-100 gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-gray-900">
+              <div className="flex flex-col md:flex-row md:items-center justify-between px-5 sm:px-7 py-4 border-b border-gray-100 bg-gradient-to-r from-[#8ED26B]/15 via-white to-white gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-[#8ED26B] text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                    {editingOrder ? <Edit2 size={20} /> : <FilePlus size={20} />}
+                  </div>
+                  <div className="min-w-0">
+                  <h2 className="text-lg font-bold text-gray-900 truncate">
                     {editingOrder ? `Editing Order for: ${editingOrder.customer_name}` : 'New Service Order'}
                   </h2>
                   <p className="text-xs text-gray-400 mt-1">
                     {editingOrder ? 'Update the fields below and save.' : 'Fill in the details below to create an order.'}
                   </p>
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-3">
@@ -914,18 +919,19 @@ export default function OrderIntakePage() {
                       className="w-48 px-3 py-1.5 border border-gray-200 rounded-lg text-sm outline-none bg-gray-50 text-gray-600 cursor-not-allowed font-semibold"
                     />
                   </div>
-                  {editingOrder && (
-                    <button
-                      type="button"
-                      onClick={resetForm}
-                      className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-800 transition px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 bg-white shadow-sm"
-                    >
-                      <X size={13} /> Cancel
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={closeOrderModal}
+                    disabled={saving}
+                    aria-label="Close"
+                    className="w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition disabled:opacity-40"
+                  >
+                    <X size={18} />
+                  </button>
                 </div>
               </div>
 
+              <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-5 sm:py-6 bg-gray-50/70">
               <div className="space-y-6 sm:space-y-8">
 
                 {/* Client Details */}
@@ -943,7 +949,7 @@ export default function OrderIntakePage() {
                       <select
                         value={formData.client}
                         onChange={e => handleClientSelect(e.target.value)}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900"
                       >
                         <option value="">Select Client *</option>
                         {clientsList.map(client => (
@@ -985,7 +991,7 @@ export default function OrderIntakePage() {
                         placeholder="Enter Customer Name *"
                         value={formData.customer_name}
                         onChange={e => setFormData({ ...formData, customer_name: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                     </div>
 
@@ -997,7 +1003,7 @@ export default function OrderIntakePage() {
                         placeholder="Enter Phone Number"
                         value={formData.phone}
                         onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                     </div>
 
@@ -1009,7 +1015,7 @@ export default function OrderIntakePage() {
                         placeholder="Enter Email Address"
                         value={formData.email}
                         onChange={e => setFormData({ ...formData, email: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                     </div>
                   </div>
@@ -1028,7 +1034,7 @@ export default function OrderIntakePage() {
                         type="date"
                         value={formData.order_date}
                         onChange={e => setFormData({ ...formData, order_date: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                     </div>
 
@@ -1039,7 +1045,7 @@ export default function OrderIntakePage() {
                         placeholder="Auto-generated (editable)"
                         value={formData.order_id}
                         onChange={e => setFormData({ ...formData, order_id: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400 font-medium"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400 font-medium"
                       />
                       <p className="text-[11px] text-gray-400 mt-1">Auto-generated by default, but you can edit it to match the client's own Order ID format.</p>
                     </div>
@@ -1072,7 +1078,7 @@ export default function OrderIntakePage() {
                       placeholder="SKU *"
                       value={formData.sku}
                       onChange={e => setFormData({ ...formData, sku: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                     />
                     <input
                       type="number"
@@ -1084,7 +1090,7 @@ export default function OrderIntakePage() {
                         const numericVal = parseInt(val);
                         setFormData({ ...formData, quantity: val === '' ? '' : Math.max(1, numericVal).toString() });
                       }}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                     />
                     <div className="sm:col-span-2">
                       <input
@@ -1092,7 +1098,7 @@ export default function OrderIntakePage() {
                         placeholder="Product Name *"
                         value={formData.product_name}
                         onChange={e => setFormData({ ...formData, product_name: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                     </div>
                     <div className="sm:col-span-2">
@@ -1101,7 +1107,7 @@ export default function OrderIntakePage() {
                         placeholder="Product Link *"
                         value={formData.product_link}
                         onChange={e => setFormData({ ...formData, product_link: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                     </div>
                   </div>
@@ -1118,7 +1124,7 @@ export default function OrderIntakePage() {
                       placeholder="Address *"
                       value={formData.address}
                       onChange={e => setFormData({ ...formData, address: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                     />
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <input
@@ -1126,21 +1132,21 @@ export default function OrderIntakePage() {
                         placeholder="City *"
                         value={formData.city}
                         onChange={e => setFormData({ ...formData, city: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                       <input
                         type="text"
                         placeholder="State *"
                         value={formData.state}
                         onChange={e => setFormData({ ...formData, state: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                       <input
                         type="text"
                         placeholder="Pincode *"
                         value={formData.pincode}
                         onChange={e => setFormData({ ...formData, pincode: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                       />
                     </div>
                     <input
@@ -1148,14 +1154,14 @@ export default function OrderIntakePage() {
                       placeholder="Landmark (Optional)"
                       value={formData.landmark}
                       onChange={e => setFormData({ ...formData, landmark: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                     />
                     <input
                       type="text"
                       placeholder="Location Details (Optional)"
                       value={formData.location_details}
                       onChange={e => setFormData({ ...formData, location_details: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white text-gray-900 placeholder-gray-400"
+                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
                     />
                   </div>
                 </section>
@@ -1197,18 +1203,26 @@ export default function OrderIntakePage() {
                         value={formData.remarks}
                         onChange={e => setFormData({ ...formData, remarks: e.target.value })}
                         rows={3}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition bg-white resize-none text-gray-900 placeholder-gray-400"
+                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white resize-none text-gray-900 placeholder-gray-400"
                       />
                     </div>
                   </div>
                 </section>
               </div>
 
+              </div>
+
+              {errorMsg && (
+                <div className="mx-4 sm:mx-7 mt-3 flex items-start gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
+                  <AlertCircle size={16} className="flex-shrink-0 mt-0.5" /> <span>{errorMsg}</span>
+                </div>
+              )}
+
               {/* Form Actions */}
-              <div className="flex flex-col sm:flex-row items-center justify-end gap-3 mt-8 pt-6 border-t border-gray-100">
+              <div className="flex flex-col-reverse sm:flex-row items-center justify-end gap-3 px-4 sm:px-7 py-4 border-t border-gray-100 bg-white">
                 <button
                   type="button"
-                  onClick={() => { resetForm(); setActiveTab('list'); }}
+                  onClick={closeOrderModal}
                   className="w-full sm:w-auto px-6 py-2.5 rounded-lg border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition shadow-sm"
                 >
                   Cancel
@@ -1217,7 +1231,7 @@ export default function OrderIntakePage() {
                   type="button"
                   onClick={handleSave}
                   disabled={saving}
-                  className="w-full sm:w-auto px-8 py-2.5 rounded-lg text-white text-sm font-semibold transition disabled:opacity-60 flex items-center justify-center gap-2 shadow-sm bg-gray-900 hover:bg-black"
+                  className="w-full sm:w-auto px-8 py-2.5 rounded-xl text-white text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2 bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30"
                 >
                   {saving ? (
                     <><Loader2 size={16} className="animate-spin" /> Saving…</>
@@ -1227,9 +1241,8 @@ export default function OrderIntakePage() {
                 </button>
               </div>
             </div>
+            </div>
           )}
-        </div>
-      </div>
 
       {/* ══ View Order Modal ══ */}
       {viewOrder && (

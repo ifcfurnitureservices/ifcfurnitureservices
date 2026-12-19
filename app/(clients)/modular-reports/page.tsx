@@ -11,6 +11,7 @@ import {
   Camera, PenTool, Navigation, FileText, Activity, ExternalLink,
   Layers, Send, UserCheck, PackageCheck, FileCheck2
 } from 'lucide-react';
+import ClientPageHeader from '@/app/components/client/ClientPageHeader';
 
 type StatusFilter = 'all' | 'submitted' | 'assigned' | 'awaiting_countertop' | 'sign_off' | 'in_progress' | 'completed';
 
@@ -238,32 +239,23 @@ export default function ClientModularReportsPage() {
   };
 
   if (!clientData) {
-    return <div className="min-h-screen flex items-center justify-center bg-gray-50 text-gray-600">Loading…</div>;
+    return <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center bg-gray-50 text-gray-600">Loading…</div>;
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 relative">
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 text-gray-900 relative">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
 
         {/* ── Header ── */}
-        <div className="mb-6 flex flex-col gap-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 flex items-center gap-2">
-                <Layers size={22} className="text-[#D4A017]" /> Modular Reports
-              </h1>
-              <div className="flex items-center gap-1.5 text-sm text-gray-500 mt-1">
-                <User size={13} />
-                <span>{clientData.full_name || clientData.name || 'Client'}</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-gray-500 bg-white px-3 py-2 rounded-xl border border-gray-200 shadow-sm self-start">
-              <ClipboardList size={14} />
-              <span><strong className="text-gray-700">{processed.length}</strong> projects {hasFilters ? '(filtered)' : 'total'}</span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+        <ClientPageHeader
+          title="Modular Reports"
+          subtitle={<span className="inline-flex items-center gap-1.5"><User size={13} /> {clientData.full_name || clientData.name || 'Client'}</span>}
+          actions={
+            <>
+              <span className="inline-flex items-center gap-2 text-xs text-gray-500 bg-white px-3 py-2 rounded-xl border border-gray-200 shadow-sm">
+                <ClipboardList size={14} />
+                <span><strong className="text-gray-700">{processed.length}</strong> projects {hasFilters ? '(filtered)' : 'total'}</span>
+              </span>
             <button
               onClick={downloadExcel}
               disabled={downloading || processed.length === 0}
@@ -283,8 +275,9 @@ export default function ClientModularReportsPage() {
               <FileDown size={15} className="text-gray-400" />
               CSV
             </button>
-          </div>
-        </div>
+            </>
+          }
+        />
 
         {/* ── Toast ── */}
         {downloadToast && (

@@ -11,8 +11,30 @@ import {
   Filter, ChevronLeft, ChevronRight, ArrowUpDown
 } from 'lucide-react';
 import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
+import ClientPageHeader from '@/app/components/client/ClientPageHeader';
+import { FormSection, FieldLabel } from '@/app/components/client/FormBits';
 
 type Tab = 'list' | 'create';
+type FormStep = 'form' | 'review' | 'success';
+
+// Mandatory fields for the Create / Edit order popup
+const REQUIRED_FORM_FIELDS = [
+  { key: 'order_date', name: 'Order Date' },
+  { key: 'order_id', name: 'Order ID' },
+  { key: 'customer_name', name: 'Customer Name' },
+  { key: 'phone', name: 'Phone Number' },
+  { key: 'service_company', name: 'Service Company' },
+  { key: 'sku', name: 'SKU' },
+  { key: 'product_name', name: 'Product Name' },
+  { key: 'quantity', name: 'Quantity' },
+  { key: 'address', name: 'Address' },
+  { key: 'city', name: 'City' },
+  { key: 'state', name: 'State' },
+  { key: 'pincode', name: 'Pincode' },
+  { key: 'type_of_service', name: 'Type of Service' },
+  { key: 'scheduled_date', name: 'Schedule Date' },
+];
+
 type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'cancelled';
 
 const EMPTY_FORM = {
@@ -56,6 +78,17 @@ const SERVICE_TYPES = [
   'Store Display Setup'
 ];
 
+type UploadError = { row: number; label: string; issues: string[] };
+
+/** Turns the admin-assigned clients.service_type value into canonical names (same order as SERVICE_TYPES). */
+const toAllowedServices = (raw: unknown): string[] => {
+  const list: string[] = Array.isArray(raw)
+    ? raw.map(String)
+    : typeof raw === 'string' && raw.trim() ? raw.split(',') : [];
+  const wanted = new Set(list.map(v => v.trim().toLowerCase()));
+  return SERVICE_TYPES.filter(s => wanted.has(s.toLowerCase()));
+};
+
 // Helper to extract the 2-letter code based on the first selected service
 const getServiceCode = (servicesStr: string) => {
   if (!servicesStr) return 'XX';
@@ -89,20 +122,36 @@ const ORDER_TABLE_COLUMNS = [
   { label: 'Status', key: 'status' },
 ];
 
+// Canonical column names (without the "*" marker). Used internally when reading rows.
 const IMPORT_COLUMNS = [
-  'Date*', 'OrderId', 'Customer Name', 'Phone', 'Email', 'Client',
+  'Date', 'OrderId', 'Customer Name', 'Phone', 'Email', 'Client',
   'Service Company', 'SKU', 'Product Name', 'Qty', 'Image', 'Pincode',
   'City', 'Address', 'Location', 'Landmark', 'State',
   'Remarks / Special Comments', 'Type of Service', 'Schedule Date', 'PRODUCT LINK'
 ];
 
+// Mandatory columns — shown with a trailing "*" in the sample format
 const EXCEL_REQUIRED_FIELDS = [
-  'Customer Name', 'SKU', 'Product Name', 'PRODUCT LINK',
-  'Address', 'City', 'State', 'Pincode', 'Type of Service'
+  'Date', 'OrderId', 'Customer Name', 'Phone', 'Client', 'Service Company',
+  'SKU', 'Product Name', 'Qty', 'Pincode', 'City', 'Address', 'State',
+  'Type of Service', 'Schedule Date'
 ];
 
+// Header as it appears in the downloadable sample (required columns get "*")
+const headerLabel = (col: string) => (EXCEL_REQUIRED_FIELDS.includes(col) ? `${col}*` : col);
+
+// Strip the "*" marker / extra spaces from uploaded headers so "Date*", "Date *" and "Date" all map to "Date"
+const normalizeRowKeys = (row: Record<string, any>) => {
+  const out: Record<string, any> = {};
+  Object.entries(row).forEach(([k, v]) => {
+    const key = k.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    if (out[key] === undefined || out[key] === '') out[key] = v;
+  });
+  return out;
+};
+
 const SAMPLE_ROW = {
-  'Date*': '2026-07-02',
+  'Date': '2026-07-02',
   'OrderId': 'ORD-SAMPLE-123',
   'Customer Name': 'John Doe (example)',
   'Phone': '9800000000',
@@ -196,11 +245,17 @@ function ClientOrdersContent() {
   
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const [uploadErrors, setUploadErrors] = useState<UploadError[]>([]);
+  // Service types the admin assigned to this client (Client Credentials → Assign Service Type(s))
+  const [allowedServices, setAllowedServices] = useState<string[]>([]);
+  const [servicesLoaded, setServicesLoaded] = useState(false);
   
   const [uploading, setUploading] = useState(false);
   const [viewOrder, setViewOrder] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<Tab>('list');
+  const [formStep, setFormStep] = useState<FormStep>('form');
+  const [createdOrder, setCreatedOrder] = useState<any>(null);
+  const [missingKeys, setMissingKeys] = useState<string[]>([]);
   const [formData, setFormData] = useState({
     ...EMPTY_FORM,
     scheduled_date: new Date().toISOString().split('T')[0],
@@ -232,8 +287,21 @@ function ClientOrdersContent() {
     if (clientData?.id) {
       fetchOrders(clientData.id);
       fetchDropdownData();
+      fetchAllowedServices(clientData);
     }
   }, [clientData]);
+
+  // Always read the latest assignment from the DB so admin changes apply without re-login
+  const fetchAllowedServices = async (user: any) => {
+    const { data, error } = await supabase
+      .from('clients')
+      .select('service_type')
+      .eq('id', user.id)
+      .single();
+    const raw = !error && data ? data.service_type : user.service_type;
+    setAllowedServices(toAllowedServices(raw));
+    setServicesLoaded(true);
+  };
 
   const fetchOrders = async (clientId: string) => {
     const { data, error } = await supabase
@@ -357,6 +425,9 @@ function ClientOrdersContent() {
   const handleCreateNewOrder = async () => {
     setEditingOrder(null);
     setErrorMsg('');
+    setFormStep('form');
+    setCreatedOrder(null);
+    setMissingKeys([]);
     setActiveTab('create');
     
     // Generate both Order ID and Invoice No upfront
@@ -369,6 +440,7 @@ function ClientOrdersContent() {
       scheduled_date: todayStr, 
       job_id: '', // Left blank to be generated exactly on save to ensure accurate code
       order_id: newOrderId,
+      type_of_service: allowedServices.length === 1 ? allowedServices[0] : '',
       client: clientData?.full_name || '',
       client_id: clientData?.id || '',
       order_date: todayStr,
@@ -415,31 +487,44 @@ function ClientOrdersContent() {
     }
   };
 
+  const validateForm = () => {
+    const missing = REQUIRED_FORM_FIELDS.filter(
+      f => !formData[f.key as keyof typeof formData]?.toString().trim()
+    );
+    if (formData.type_of_service && !allowedServices.includes(formData.type_of_service)) {
+      setMissingKeys(['type_of_service', ...missing.map(f => f.key)]);
+      setErrorMsg(
+        allowedServices.length
+          ? `"${formData.type_of_service}" is not assigned to your account. Please choose one of: ${allowedServices.join(', ')}.`
+          : 'No service types are assigned to your account. Please contact the admin.'
+      );
+      return false;
+    }
+    setMissingKeys(missing.map(f => f.key));
+    if (missing.length > 0) {
+      setErrorMsg(
+        missing.length === 1
+          ? `${missing[0].name} is required.`
+          : `Please fill in the required fields: ${missing.map(f => f.name).join(', ')}.`
+      );
+      return false;
+    }
+    setErrorMsg('');
+    return true;
+  };
+
+  const handleReview = () => {
+    if (validateForm()) setFormStep('review');
+  };
+
   const handleSave = async () => {
     if (!clientData?.id) {
       setErrorMsg('You must be logged in to create an order.');
       return;
     }
 
-    const requiredFields = [
-      { key: 'customer_name', name: 'Customer Name' },
-      { key: 'sku', name: 'SKU' },
-      { key: 'quantity', name: 'Quantity' },
-      { key: 'product_name', name: 'Product Name' },
-      { key: 'product_link', name: 'Product Link' },
-      { key: 'address', name: 'Address' },
-      { key: 'city', name: 'City' },
-      { key: 'state', name: 'State' },
-      { key: 'pincode', name: 'Pincode' },
-      { key: 'type_of_service', name: 'Type of Service' },
-    ];
-
-    const missingField = requiredFields.find(
-      field => !formData[field.key as keyof typeof formData]?.toString().trim()
-    );
-
-    if (missingField) {
-      setErrorMsg(`${missingField.name} is required to create an order.`);
+    if (!validateForm()) {
+      setFormStep('form');
       return;
     }
 
@@ -474,6 +559,7 @@ function ClientOrdersContent() {
 
         if (error) throw error;
         showSuccess('Order updated successfully!');
+        closeModal();
       } else {
         orderDataToSave.job_id = await generateJobId(formData.type_of_service);
         orderDataToSave.order_id = formData.order_id || await generateOrderId();
@@ -484,12 +570,12 @@ function ClientOrdersContent() {
 
         const { error } = await supabase.from('orders').insert([orderDataToSave]);
         if (error) throw error;
+        setCreatedOrder(orderDataToSave);
+        setFormStep('success');
         showSuccess('Order created successfully!');
       }
 
-      resetForm();
       fetchOrders(clientData.id);
-      setActiveTab('list');
     } catch (error: any) {
       if (error.code === '23505') {
         setErrorMsg('Duplicate! An order with this SKU already exists.');
@@ -530,10 +616,35 @@ function ClientOrdersContent() {
       invoice_date: todayStr,
     });
     setErrorMsg('');
+    generateOrderId().then(id => setFormData(prev => (prev.order_id ? prev : { ...prev, order_id: id })));
   };
+
+  const closeModal = () => {
+    resetForm();
+    setFormStep('form');
+    setCreatedOrder(null);
+    setMissingKeys([]);
+    setActiveTab('list');
+  };
+
+  // Lock page scroll + close on Escape while the order popup is open
+  useEffect(() => {
+    if (activeTab !== 'create') return;
+    document.body.classList.add('overflow-hidden');
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !saving) closeModal(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('overflow-hidden');
+      window.removeEventListener('keydown', onKey);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, saving]);
 
   const startEdit = async (order: any) => {
     setEditingOrder(order);
+    setFormStep('form');
+    setCreatedOrder(null);
+    setMissingKeys([]);
 
     const resolvedJobId = order.job_id || await generateJobId(order.type_of_service);
     const resolvedInvoiceNo = order.invoice_no || await generateInvoiceNo();
@@ -575,13 +686,22 @@ function ClientOrdersContent() {
 
   const downloadSampleFormat = () => {
     try {
-      const ws = XLSX.utils.json_to_sheet([SAMPLE_ROW], { header: IMPORT_COLUMNS });
+      const labelledRow: Record<string, any> = {};
+      IMPORT_COLUMNS.forEach(k => { labelledRow[headerLabel(k)] = (SAMPLE_ROW as any)[k]; });
+      if (allowedServices.length) labelledRow[headerLabel('Type of Service')] = allowedServices[0];
+      const ws = XLSX.utils.json_to_sheet([labelledRow], { header: IMPORT_COLUMNS.map(headerLabel) });
       const cols = IMPORT_COLUMNS.map(k => ({
-        wch: Math.min(40, Math.max(12, k.length, String((SAMPLE_ROW as any)[k] || '').length))
+        wch: Math.min(40, Math.max(12, headerLabel(k).length, String((SAMPLE_ROW as any)[k] || '').length))
       }));
       ws['!cols'] = cols;
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Sample Format');
+      const svcRows = allowedServices.length
+        ? allowedServices.map(s => ({ 'Type of Service (copy exactly, one per row)': s }))
+        : [{ 'Type of Service (copy exactly, one per row)': 'No service types assigned — contact admin' }];
+      const svcWs = XLSX.utils.json_to_sheet(svcRows);
+      svcWs['!cols'] = [{ wch: 48 }];
+      XLSX.utils.book_append_sheet(wb, svcWs, 'Allowed Service Types');
       XLSX.writeFile(wb, `INSTAFITCORE_Bulk_Import_Sample.xlsx`);
       showSuccess('Sample format downloaded.');
     } catch (err) {
@@ -595,15 +715,23 @@ function ClientOrdersContent() {
       return;
     }
 
+    if (!servicesLoaded) {
+      setErrorMsg('Still loading your assigned service types. Please try again in a moment.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
     setUploading(true);
     setErrorMsg('');
     setUploadErrors([]);
 
-    const validationErrors: string[] = [];
+    const validationErrors: UploadError[] = [];
+    const allowedList = allowedServices.join(', ');
     const validOrdersToProcess: any[] = [];
 
-    ordersData.forEach((row, index) => {
+    ordersData.forEach((rawRow, index) => {
       const excelRowNum = firstDataExcelRow + index; 
+      const row = normalizeRowKeys(rawRow);
 
       if (isTemplatePlaceholderRow(row)) return;
 
@@ -620,8 +748,31 @@ function ClientOrdersContent() {
         }
       });
 
-      if (missingFields.length > 0) {
-        validationErrors.push(`Row ${excelRowNum}: Missing ${missingFields.join(', ')}`);
+      const rowErrors: string[] = [];
+      if (missingFields.length > 0) rowErrors.push(`Missing: ${missingFields.join(', ')}`);
+
+      // Type of Service must match an assigned service name exactly (one per row)
+      const service = (row['Type of Service'] ?? '').toString().replace(/\s+/g, ' ').trim();
+      if (service) {
+        const caseMatch = SERVICE_TYPES.find(s => s.toLowerCase() === service.toLowerCase());
+        if (allowedServices.length === 0) {
+          rowErrors.push('No service types are assigned to your account. Please contact the admin.');
+        } else if (/[,;/|]/.test(service) && !caseMatch) {
+          rowErrors.push(`Type of Service "${service}" has more than one value. Only one service is allowed per row. Allowed: ${allowedList}`);
+        } else if (allowedServices.includes(service)) {
+          row['Type of Service'] = service;
+        } else if (caseMatch && caseMatch !== service && allowedServices.includes(caseMatch)) {
+          rowErrors.push(`Type of Service "${service}" does not match the exact name. Use "${caseMatch}"`);
+        } else if (caseMatch) {
+          rowErrors.push(`Type of Service "${caseMatch}" is not assigned to your account. Allowed: ${allowedList}`);
+        } else {
+          rowErrors.push(`Type of Service "${service}" is not a valid service name. Allowed: ${allowedList}`);
+        }
+      }
+
+      if (rowErrors.length > 0) {
+        const label = [row['OrderId'], row['Customer Name']].map(v => (v ?? '').toString().trim()).filter(Boolean).join(' · ');
+        validationErrors.push({ row: excelRowNum, label, issues: rowErrors });
       } else {
         validOrdersToProcess.push(row);
       }
@@ -714,7 +865,7 @@ function ClientOrdersContent() {
 
       return {
         client_id: clientData.id, 
-        date_str: excelSerialToDateStr(o['Date*']),
+        date_str: excelSerialToDateStr(o['Date']),
         // FIX: Automatically attach the logged-in client's name so it shows in Admin Panel
         client: clientData?.full_name || o['Client'] || '',
         service_company: o['Service Company'] || '',
@@ -809,15 +960,18 @@ function ClientOrdersContent() {
     reader.readAsBinaryString(file);
   };
 
-  const handleServiceTypeChange = (service: string, checked: boolean) => {
-    let currentServices = formData.type_of_service ? formData.type_of_service.split(', ') : [];
-    if (checked) {
-      currentServices.push(service);
-    } else {
-      currentServices = currentServices.filter(s => s !== service);
-    }
-    setFormData({ ...formData, type_of_service: currentServices.join(', ') });
+  const setField = (key: string, value: any) => {
+    setFormData(prev => ({ ...prev, [key]: value }));
+    if (missingKeys.includes(key)) setMissingKeys(prev => prev.filter(k => k !== key));
   };
+
+  const handleServiceTypeChange = (service: string) => setField('type_of_service', service);
+
+  const fieldCls = (key: string, extra = '') =>
+    `w-full px-3.5 py-2.5 rounded-lg text-sm outline-none transition bg-white text-gray-900 placeholder-gray-400 border ${missingKeys.includes(key)
+      ? 'border-red-300 ring-2 ring-red-100 focus:border-red-400'
+      : 'border-gray-200 hover:border-gray-300 focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20'} ${extra}`;
+  const readonlyCls = 'w-full px-3.5 py-2.5 rounded-lg text-sm outline-none border border-dashed border-gray-200 bg-gray-50 text-gray-500 font-medium cursor-not-allowed placeholder-gray-400';
 
   const filtered = orders.filter(o => {
     const matchesSearch =
@@ -870,9 +1024,117 @@ function ClientOrdersContent() {
     }
   };
 
+  const toHref = (url: string) => (/^https?:\/\//i.test(url) ? url : `https://${url}`);
+
+  const renderSummary = (o: any, onEdit?: () => void) => {
+    const sections = [
+      {
+        title: 'Customer', icon: User,
+        fields: [
+          { label: 'Customer Name', value: o.customer_name, full: true },
+          { label: 'Phone', value: o.phone },
+          { label: 'Email', value: o.email },
+        ],
+      },
+      {
+        title: 'Service', icon: ClipboardList,
+        fields: [
+          { label: 'Type of Service', value: o.type_of_service, full: true },
+          { label: 'Schedule Date', value: formatDate(o.scheduled_date) },
+          { label: 'Order Date', value: formatDate(o.order_date) },
+        ],
+      },
+      {
+        title: 'Order & Product', icon: Package,
+        fields: [
+          { label: 'Order ID', value: o.order_id },
+          { label: 'Service Company', value: o.service_company },
+          { label: 'Invoice No', value: o.invoice_no },
+          { label: 'Invoice Date', value: formatDate(o.invoice_date) },
+          { label: 'SKU', value: o.sku },
+          { label: 'Quantity', value: o.quantity },
+          { label: 'Product Name', value: o.product_name, full: true },
+          { label: 'Product Link', value: o.product_link, full: true, link: true },
+        ],
+      },
+      {
+        title: 'Delivery Address', icon: MapPin,
+        fields: [
+          { label: 'Address', value: o.address, full: true },
+          { label: 'City', value: o.city },
+          { label: 'State', value: o.state },
+          { label: 'Pincode', value: o.pincode },
+          { label: 'Landmark', value: o.landmark },
+          { label: 'Location Details', value: o.location_details, full: true },
+        ],
+      },
+    ];
+
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {sections.map(({ title, icon: Icon, fields }) => (
+            <div key={title} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-gray-50/70">
+                <div className="flex items-center gap-2">
+                  <Icon size={15} className="text-[#4E9A2E]" />
+                  <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider">{title}</h4>
+                </div>
+                {onEdit && (
+                  <button type="button" onClick={onEdit} className="flex items-center gap-1 text-xs font-semibold text-[#4E9A2E] hover:underline">
+                    <Edit2 size={12} /> Edit
+                  </button>
+                )}
+              </div>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 p-4">
+                {fields.map(({ label, value, full, link }: any) => (
+                  <div key={label} className={full ? 'col-span-2' : ''}>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{label}</dt>
+                    <dd className="mt-0.5 text-sm font-medium text-gray-900 break-words">
+                      {link && value ? (
+                        <a href={toHref(String(value))} target="_blank" rel="noopener noreferrer" className="text-[#4E9A2E] hover:underline break-all">
+                          {value}
+                        </a>
+                      ) : (value !== undefined && value !== null && value !== '' ? value : <span className="text-gray-300">—</span>)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+        </div>
+        {o.remarks && (
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-4">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1.5">Remarks / Special Comments</p>
+            <p className="text-sm text-gray-700 whitespace-pre-wrap">{o.remarks}</p>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderIdTiles = (o: any) => (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {[
+        { label: 'Job ID', value: o.job_id },
+        { label: 'Order ID', value: o.order_id },
+        { label: 'Invoice No', value: o.invoice_no },
+      ].map(({ label, value }) => (
+        <div key={label} className="bg-white rounded-xl border border-gray-200 px-3.5 py-3 shadow-sm min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{label}</p>
+          <p className="mt-1 text-sm font-bold text-gray-900 truncate" title={value || ''}>{value || '—'}</p>
+        </div>
+      ))}
+      <div className="bg-white rounded-xl border border-gray-200 px-3.5 py-3 shadow-sm">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 mb-1">Status</p>
+        <StatusBadge status={o.status || 'pending'} />
+      </div>
+    </div>
+  );
+
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading your workspace...
       </div>
@@ -880,18 +1142,15 @@ function ClientOrdersContent() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
 
         {/* Header */}
-        <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">
-              Welcome back, {clientData?.full_name?.split(' ')[0] || 'Client'}
-            </h1>
-            <p className="text-sm text-gray-500 mt-1">Create, manage, and track all your orders</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 self-start sm:self-center">
+        <ClientPageHeader
+          title="Furniture Orders"
+          subtitle={<>Welcome back, <span className="font-semibold text-gray-700">{clientData?.full_name?.split(' ')[0] || 'Client'}</span> — create, manage and track your furniture service orders</>}
+          actions={
+            <>
             {uploading && (
               <span className="text-xs text-gray-500 flex items-center gap-1.5 bg-gray-100 px-3 py-2 rounded-lg border border-gray-200">
                 <Loader2 size={14} className="animate-spin text-[#8ED26B]" /> Importing…
@@ -925,8 +1184,15 @@ function ClientOrdersContent() {
                 </span>
               </label>
             </div>
-          </div>
-        </div>
+            <button
+              onClick={handleCreateNewOrder}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition"
+            >
+              <Plus size={16} /> Create Order
+            </button>
+            </>
+          }
+        />
 
         {/* Generic Alerts */}
         {successMsg && (
@@ -934,7 +1200,7 @@ function ClientOrdersContent() {
             <CheckCircle size={16} className="flex-shrink-0" /> {successMsg}
           </div>
         )}
-        {errorMsg && (
+        {errorMsg && activeTab !== 'create' && (
           <div className="mb-5 flex items-center gap-3 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
             <AlertCircle size={16} className="flex-shrink-0" /> {errorMsg}
           </div>
@@ -961,33 +1227,66 @@ function ClientOrdersContent() {
 
         {/* ── Bulk Upload Validation Banner ── */}
         {uploadErrors.length > 0 && (
-          <div className="mb-8 bg-red-50 border border-red-200 rounded-2xl p-5 shadow-sm">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2 mb-3">
-                <AlertCircle size={20} className="text-red-600" />
-                <h3 className="text-lg font-bold text-red-800">Upload Failed: Missing Required Data</h3>
+          <div className="mb-8 bg-white border border-red-200 rounded-2xl shadow-sm overflow-hidden">
+            <div className="flex items-start justify-between gap-4 px-5 py-4 bg-red-50 border-b border-red-100">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
+                  <AlertCircle size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-red-800">
+                    Upload failed — {uploadErrors.length} row{uploadErrors.length !== 1 ? 's' : ''} need{uploadErrors.length === 1 ? 's' : ''} fixing
+                  </h3>
+                  <p className="text-xs text-red-700 mt-0.5">
+                    Nothing was imported. Fix the rows below in your Excel file and upload it again.
+                  </p>
+                </div>
               </div>
-              <button 
-                onClick={() => setUploadErrors([])}
-                className="text-red-400 hover:text-red-700 transition"
-              >
+              <button onClick={() => setUploadErrors([])} aria-label="Dismiss" className="text-red-400 hover:text-red-700 transition">
                 <X size={20} />
               </button>
             </div>
-            
-            <p className="text-sm text-red-700 mb-4">
-              Your file could not be imported because critical information is missing. Please fix the following rows in your Excel file and try again:
-            </p>
-            
-            <div className="max-h-60 overflow-y-auto bg-white border border-red-100 rounded-xl p-4 shadow-inner text-sm text-gray-700 font-mono">
-              <ul className="list-disc pl-5 space-y-1.5">
-                {uploadErrors.map((err, i) => (
-                  <li key={i} className="text-red-600">
-                    <span className="font-semibold text-gray-800">{err.split(':')[0]}:</span> {err.split(':')[1]}
-                  </li>
-                ))}
-              </ul>
+
+            <div className="max-h-80 overflow-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-white text-[11px] uppercase tracking-wider text-gray-400">
+                  <tr className="border-b border-gray-100">
+                    <th className="px-5 py-2.5 text-left font-semibold w-24">Excel Row</th>
+                    <th className="px-5 py-2.5 text-left font-semibold w-56">Order / Customer</th>
+                    <th className="px-5 py-2.5 text-left font-semibold">What is wrong</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {uploadErrors.map(err => (
+                    <tr key={err.row} className="align-top">
+                      <td className="px-5 py-3">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-red-50 text-red-700 text-xs font-bold border border-red-100">Row {err.row}</span>
+                      </td>
+                      <td className="px-5 py-3 text-gray-700 break-words">{err.label || <span className="text-gray-300">—</span>}</td>
+                      <td className="px-5 py-3">
+                        <ul className="space-y-1">
+                          {err.issues.map((issue, i) => (
+                            <li key={i} className="flex items-start gap-1.5 text-red-700">
+                              <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-red-400 flex-shrink-0" />
+                              <span>{issue}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+
+            {allowedServices.length > 0 && (
+              <div className="px-5 py-3 border-t border-gray-100 bg-gray-50/70 text-xs text-gray-600">
+                <span className="font-semibold text-gray-700">Allowed Type of Service for your account:</span>{' '}
+                {allowedServices.map(s => (
+                  <span key={s} className="inline-flex items-center mr-1.5 mb-1 px-2 py-0.5 rounded-md bg-white border border-gray-200 font-medium text-gray-700">{s}</span>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -996,40 +1295,10 @@ function ClientOrdersContent() {
 
           {/* Tab bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-200 p-4 gap-4">
-            <div className="flex gap-0">
-              {([
-                { id: 'list',   label: 'Orders List',                               icon: List },
-                { id: 'create', label: editingOrder ? 'Edit Order' : 'Create Order', icon: FilePlus },
-              ] as { id: Tab; label: string; icon: any }[]).map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  onClick={() => { 
-                    if (id === 'list') {
-                      if (editingOrder) resetForm();
-                      setActiveTab('list');
-                    } else {
-                      if (!editingOrder && activeTab !== 'create') {
-                        handleCreateNewOrder();
-                      } else {
-                        setActiveTab('create');
-                      }
-                    }
-                  }}
-                  className={`flex items-center gap-2 px-4 sm:px-6 py-3 text-sm font-semibold border-b-2 transition whitespace-nowrap
-                    ${activeTab === id
-                      ? 'border-[#8ED26B] text-[#8ED26B] bg-[#8ED26B]/5'
-                      : 'border-transparent text-gray-500 hover:text-gray-800 hover:bg-gray-50'}`}
-                >
-                  <Icon size={16} />
-                  <span className="hidden sm:inline">{label}</span>
-                  {id === 'list' && (
-                    <span className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold
-                      ${activeTab === 'list' ? 'bg-[#8ED26B] text-white' : 'bg-gray-100 text-gray-600'}`}>
-                      {filtered.length}
-                    </span>
-                  )}
-                </button>
-              ))}
+            <div className="flex items-center gap-2 px-1">
+              <List size={16} className="text-[#8ED26B]" />
+              <h2 className="text-sm font-bold text-gray-900">All Orders</h2>
+              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#8ED26B] text-white">{filtered.length}</span>
             </div>
 
             {/* Status filter chips */}
@@ -1052,7 +1321,7 @@ function ClientOrdersContent() {
           {/* ══════════════════════════════════════════
               TAB — ORDERS LIST
           ══════════════════════════════════════════ */}
-          {activeTab === 'list' && (
+          {(
             <div>
               {/* Search bar */}
               <div className="p-4 sm:p-5 border-b border-gray-100">
@@ -1209,406 +1478,496 @@ function ClientOrdersContent() {
             </div>
           )}
 
-          {/* ══════════════════════════════════════════
-              TAB — CREATE / EDIT ORDER
-          ══════════════════════════════════════════ */}
-          {activeTab === 'create' && (
-            <div className="p-4 sm:p-6 max-w-4xl mx-auto">
-
-              {/* Form header */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between mb-8 pb-4 border-b border-gray-100 gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-gray-900">
-                    {editingOrder ? `Editing: ${editingOrder.customer_name}` : 'New Service Order'}
-                  </h2>
-                  <p className="text-xs text-gray-400 mt-1">
-                    {editingOrder ? 'Update the fields below and save.' : 'Fill in the details below to create an order.'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  {/* Job ID (Auto-generated, readonly) */}
-                  <div className="flex items-center gap-2">
-                    <label className="text-xs font-bold text-gray-400 uppercase tracking-widest whitespace-nowrap">Job ID</label>
-                    <input
-                      type="text"
-                      placeholder="Auto-generated on save"
-                      value={formData.job_id}
-                      readOnly
-                      className="w-48 px-3 py-1.5 border border-gray-200 rounded-lg text-sm outline-none bg-gray-50 text-gray-600 cursor-not-allowed font-semibold"
-                    />
-                  </div>
-                  {editingOrder && (
-                    <button
-                      type="button"
-                      onClick={resetForm}
-                      className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-800 transition px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 bg-white shadow-sm"
-                    >
-                      <X size={13} /> Cancel
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-6 sm:space-y-8">
-
-                {/* User Info */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest flex items-center gap-2 mb-4">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> User Info
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                        Customer Name <span className="text-red-400">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Enter customer name"
-                        value={formData.customer_name}
-                        onChange={e => {
-                          const val = e.target.value;
-                          setFormData({ ...formData, customer_name: val });
-                          if (val.length > 2) handleCustomerSelect(val);
-                        }}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Phone Number</label>
-                      <input
-                        type="text"
-                        placeholder="Enter phone number"
-                        value={formData.phone}
-                        onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Email</label>
-                      <input
-                        type="email"
-                        placeholder="Enter email"
-                        value={formData.email}
-                        onChange={e => setFormData({ ...formData, email: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                {/* Product Details */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Product Details
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* NEW: Order Date */}
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Order Date</label>
-                      <input
-                        type="date"
-                        value={formData.order_date}
-                        onChange={e => setFormData({ ...formData, order_date: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Order ID</label>
-                      <input
-                        type="text"
-                        placeholder="Auto-generated (editable)"
-                        value={formData.order_id}
-                        onChange={e => setFormData({ ...formData, order_id: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400 font-medium"
-                      />
-                      <p className="text-[11px] text-gray-400 mt-1">Auto-generated by default, but you can edit it to match the client's own Order ID format.</p>
-                    </div>
-
-                    {/* NEW: Auto Generated Invoice Section */}
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-500 mb-1.5">Invoice No (Auto)</label>
-                      <input
-                        type="text"
-                        value={formData.invoice_no}
-                        readOnly
-                        placeholder="Auto-generated on save"
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none bg-gray-100 text-gray-500 font-medium cursor-not-allowed placeholder-gray-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-500 mb-1.5">Invoice Date (Auto)</label>
-                      <input
-                        type="date"
-                        value={formData.invoice_date}
-                        readOnly
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none bg-gray-100 text-gray-500 font-medium cursor-not-allowed"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-2 border-t border-gray-100 my-2 pt-4"></div>
-
-                    <input
-                      type="text"
-                      placeholder="SKU *"
-                      value={formData.sku}
-                      onChange={e => setFormData({ ...formData, sku: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Quantity *"
-                      value={formData.quantity}
-                      onChange={e => {
-                        const val = e.target.value;
-                        const numericVal = parseInt(val);
-                        setFormData({ ...formData, quantity: val === '' ? '' : Math.max(1, numericVal).toString() });
-                      }}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                    />
-                    <div className="sm:col-span-2">
-                      <input
-                        type="text"
-                        placeholder="Product Name *"
-                        value={formData.product_name}
-                        onChange={e => setFormData({ ...formData, product_name: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <input
-                        type="text"
-                        placeholder="Product Link *"
-                        value={formData.product_link}
-                        onChange={e => setFormData({ ...formData, product_link: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                {/* Address */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Address
-                  </p>
-                  <div className="space-y-4">
-                    <input
-                      type="text"
-                      placeholder="Address *"
-                      value={formData.address}
-                      onChange={e => setFormData({ ...formData, address: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                    />
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <input
-                        type="text"
-                        placeholder="City *"
-                        value={formData.city}
-                        onChange={e => setFormData({ ...formData, city: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                      <input
-                        type="text"
-                        placeholder="State *"
-                        value={formData.state}
-                        onChange={e => setFormData({ ...formData, state: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Pincode *"
-                        value={formData.pincode}
-                        onChange={e => setFormData({ ...formData, pincode: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="Landmark (Optional)"
-                      value={formData.landmark}
-                      onChange={e => setFormData({ ...formData, landmark: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Location Details (Optional)"
-                      value={formData.location_details}
-                      onChange={e => setFormData({ ...formData, location_details: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                    />
-                  </div>
-                </section>
-
-                {/* Service Details */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Service Details
-                  </p>
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-sm font-semibold text-gray-700 mb-3">Type of Service *</label>
-                      <div className="flex flex-wrap gap-3">
-                        {SERVICE_TYPES.map(service => (
-                          <label key={service} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer hover:text-gray-900">
-                            <input
-                              type="checkbox"
-                              checked={formData.type_of_service.split(', ').includes(service)}
-                              onChange={e => handleServiceTypeChange(service, e.target.checked)}
-                              className="w-4 h-4 rounded border-gray-300 text-[#8ED26B] focus:ring-[#8ED26B] transition"
-                            />
-                            {service}
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-gray-600 mb-1.5">Schedule Date</label>
-                      <input
-                        type="date"
-                        value={formData.scheduled_date || new Date().toISOString().split('T')[0]}
-                        onChange={e => setFormData({ ...formData, scheduled_date: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400"
-                      />
-                    </div>
-                    <div>
-                      <textarea
-                        placeholder="Remarks / Special Comments (Optional)"
-                        value={formData.remarks}
-                        onChange={e => setFormData({ ...formData, remarks: e.target.value })}
-                        rows={3}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white text-gray-900 placeholder-gray-400 resize-none"
-                      />
-                    </div>
-                  </div>
-                </section>
-              </div>
-
-              {/* Form Actions */}
-              <div className="flex flex-col sm:flex-row items-center justify-end gap-3 mt-8 pt-6 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => { resetForm(); setActiveTab('list'); }}
-                  className="w-full sm:w-auto px-6 py-2.5 rounded-lg border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition shadow-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="w-full sm:w-auto px-8 py-2.5 rounded-lg text-white text-sm font-semibold transition disabled:opacity-60 flex items-center justify-center gap-2 shadow-sm bg-[#8ED26B] hover:brightness-95"
-                >
-                  {saving ? (
-                    <><Loader2 size={16} className="animate-spin" /> Saving…</>
-                  ) : (
-                    <><Plus size={16} /> {editingOrder ? 'Save Changes' : 'Create Order'}</>
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
-      {/* ══ View Order Modal ══ */}
-      {viewOrder && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="sticky top-0 bg-white border-b border-gray-200 px-4 sm:px-6 py-4 flex items-center justify-between rounded-t-2xl">
-              <div className="flex-1 min-w-0">
-                <h2 className="text-base font-bold text-gray-900 truncate">{viewOrder.job_id || viewOrder.order_id}</h2>
-                <p className="text-xs text-gray-400 mt-0.5 truncate">ID: {viewOrder.id}</p>
-              </div>
-              <button
-                onClick={() => setViewOrder(null)}
-                className="flex-shrink-0 w-8 h-8 flex items-center justify-center rounded-lg bg-gray-100 hover:bg-gray-200 transition ml-2"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-6 space-y-6">
-              {[
-                {
-                  title: 'User Information',
-                  fields: [
-                    { label: 'User Name',       value: viewOrder.customer_name },
-                    { label: 'Email',           value: viewOrder.email },
-                    { label: 'Phone',           value: viewOrder.phone },
-                  ],
-                },
-                {
-                  title: 'Product Information',
-                  fields: [
-                    { label: 'Order Date',      value: formatDate(viewOrder.order_date) },
-                    { label: 'Order ID',        value: viewOrder.order_id },
-                    { label: 'Invoice Date',    value: formatDate(viewOrder.invoice_date) },
-                    { label: 'Invoice No',      value: viewOrder.invoice_no },
-                    { label: 'SKU',             value: viewOrder.sku },
-                    { label: 'Quantity',        value: viewOrder.quantity },
-                    { label: 'Product Name',    value: viewOrder.product_name },
-                    { label: 'Product Link',    value: viewOrder.product_link },
-                  ],
-                },
-                {
-                  title: 'Service Details',
-                  fields: [
-                    { label: 'Type of Service', value: viewOrder.type_of_service },
-                    { label: 'Schedule Date',   value: formatDate(viewOrder.scheduled_date) },
-                  ],
-                },
-                {
-                  title: 'Delivery Address',
-                  fields: [
-                    { label: 'Address',  value: viewOrder.address,  full: true },
-                    { label: 'City',     value: viewOrder.city },
-                    { label: 'State',    value: viewOrder.state },
-                    { label: 'Pincode',  value: viewOrder.pincode },
-                    { label: 'Landmark', value: viewOrder.landmark },
-                  ],
-                },
-              ].map(({ title, fields }) => (
-                <div key={title}>
-                  <h3 className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3">{title}</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {fields.map(({ label, value, full }: any) => (
-                      <div key={label} className={full ? 'sm:col-span-2' : ''}>
-                        <p className="text-xs text-gray-400 mb-0.5">{label}</p>
-                        <p className="text-sm font-semibold text-gray-900 break-all">{value || '—'}</p>
-                      </div>
-                    ))}
+      {/* ══ Create / Edit Order Popup ══ */}
+      {activeTab === 'create' && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 backdrop-blur-sm sm:p-4"
+          onMouseDown={e => { if (e.target === e.currentTarget && !saving) closeModal(); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full sm:max-w-4xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[96vh] sm:max-h-[92vh] overflow-hidden"
+          >
+            {/* Header */}
+            <div className="px-5 sm:px-7 pt-5 pb-4 border-b border-gray-100 bg-gradient-to-r from-[#8ED26B]/15 via-white to-white">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm text-white ${formStep === 'success' ? 'bg-emerald-500' : 'bg-[#8ED26B]'}`}>
+                    {formStep === 'success' ? <CheckCircle size={20} /> : editingOrder ? <Edit2 size={20} /> : <FilePlus size={20} />}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold text-gray-900 truncate">
+                      {formStep === 'success'
+                        ? 'Order Created'
+                        : editingOrder ? `Edit Order — ${editingOrder.customer_name || ''}` : 'Create New Order'}
+                    </h2>
+                    <p className="text-xs text-gray-500 truncate">
+                      {formStep === 'form' && 'Fill in the order details. Fields marked * are required.'}
+                      {formStep === 'review' && 'Check everything below before you confirm.'}
+                      {formStep === 'success' && 'Your order has been placed successfully.'}
+                    </p>
                   </div>
                 </div>
-              ))}
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  {formStep !== 'success' && (
+                    <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs text-gray-500">
+                      <span className="font-semibold text-gray-400 uppercase tracking-wider text-[10px]">Job ID</span>
+                      <span className="font-bold text-gray-700">{formData.job_id || 'Assigned on save'}</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={closeModal}
+                    disabled={saving}
+                    aria-label="Close"
+                    className="w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition disabled:opacity-40"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
 
-              {viewOrder.remarks && (
-                <div className="border-t border-gray-100 pt-6">
-                  <p className="text-xs text-gray-400 mb-2">Remarks</p>
-                  <p className="text-sm text-gray-700 bg-gray-50 rounded-lg p-3">{viewOrder.remarks}</p>
+              {/* Stepper */}
+              {formStep !== 'success' && (
+                <div className="flex items-center gap-3 mt-4 text-xs font-semibold">
+                  <div className="flex items-center gap-2 text-gray-900">
+                    <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] ${formStep === 'review' ? 'bg-[#8ED26B] text-white' : 'bg-gray-900 text-white'}`}>
+                      {formStep === 'review' ? <Check size={12} /> : '1'}
+                    </span>
+                    {editingOrder ? 'Edit Details' : 'Order Details'}
+                  </div>
+                  <div className={`h-px w-10 sm:w-16 ${formStep === 'review' ? 'bg-[#8ED26B]' : 'bg-gray-200'}`} />
+                  <div className={`flex items-center gap-2 ${formStep === 'review' ? 'text-gray-900' : 'text-gray-400'}`}>
+                    <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] ${formStep === 'review' ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-400'}`}>2</span>
+                    Review &amp; Confirm
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-5 sm:py-6 bg-gray-50/70">
+
+              {/* STEP 1 — FORM */}
+              {formStep === 'form' && (
+                <div className="space-y-5">
+                  <FormSection icon={User} title="Customer Details" subtitle="Who will receive this order">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>Customer Name</FieldLabel>
+                        <input
+                          type="text"
+                          placeholder="e.g. Rahul Sharma"
+                          value={formData.customer_name}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setField('customer_name', val);
+                            if (val.length > 2) handleCustomerSelect(val);
+                          }}
+                          className={fieldCls('customer_name')}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel required>Phone Number</FieldLabel>
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          placeholder="10-digit mobile number"
+                          value={formData.phone}
+                          onChange={e => setField('phone', e.target.value)}
+                          className={fieldCls('phone')}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel hint="Optional">Email</FieldLabel>
+                        <input
+                          type="email"
+                          placeholder="name@example.com"
+                          value={formData.email}
+                          onChange={e => setField('email', e.target.value)}
+                          className={fieldCls('email')}
+                        />
+                      </div>
+                    </div>
+                  </FormSection>
+
+                  <FormSection icon={Package} title="Order & Product" subtitle="Order reference and product information">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <FieldLabel required>Order Date</FieldLabel>
+                        <input
+                          type="date"
+                          value={formData.order_date}
+                          onChange={e => setField('order_date', e.target.value)}
+                          className={fieldCls('order_date')}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel required hint="Auto · editable">Order ID</FieldLabel>
+                        <input
+                          type="text"
+                          placeholder="Auto-generated"
+                          value={formData.order_id}
+                          onChange={e => setField('order_id', e.target.value)}
+                          className={fieldCls('order_id', 'font-medium')}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel hint="Auto">Invoice No</FieldLabel>
+                        <input type="text" value={formData.invoice_no} readOnly placeholder="Generated on save" className={readonlyCls} />
+                      </div>
+                      <div>
+                        <FieldLabel hint="Auto">Invoice Date</FieldLabel>
+                        <input type="date" value={formData.invoice_date} readOnly className={readonlyCls} />
+                      </div>
+
+                      <div className="sm:col-span-2 border-t border-dashed border-gray-200 my-1" />
+
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>Service Company</FieldLabel>
+                        <input
+                          type="text"
+                          placeholder="Enter service company"
+                          value={formData.service_company}
+                          onChange={e => setField('service_company', e.target.value)}
+                          className={fieldCls('service_company')}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel required>SKU</FieldLabel>
+                        <input
+                          type="text"
+                          placeholder="e.g. SKU-001"
+                          value={formData.sku}
+                          onChange={e => setField('sku', e.target.value)}
+                          className={fieldCls('sku')}
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel required>Quantity</FieldLabel>
+                        <input
+                          type="number"
+                          min="1"
+                          placeholder="1"
+                          value={formData.quantity}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setField('quantity', val === '' ? '' : Math.max(1, parseInt(val) || 1).toString());
+                          }}
+                          className={fieldCls('quantity')}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>Product Name</FieldLabel>
+                        <input
+                          type="text"
+                          placeholder="e.g. 3-Seater Fabric Sofa"
+                          value={formData.product_name}
+                          onChange={e => setField('product_name', e.target.value)}
+                          className={fieldCls('product_name')}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel hint="Optional">Product Link</FieldLabel>
+                        <input
+                          type="url"
+                          placeholder="https://"
+                          value={formData.product_link}
+                          onChange={e => setField('product_link', e.target.value)}
+                          className={fieldCls('product_link')}
+                        />
+                      </div>
+                    </div>
+                  </FormSection>
+
+                  <FormSection icon={MapPin} title="Delivery Address" subtitle="Where the service will take place">
+                    <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
+                      <div className="sm:col-span-6">
+                        <FieldLabel required>Address</FieldLabel>
+                        <input
+                          type="text"
+                          placeholder="House / flat no., street, area"
+                          value={formData.address}
+                          onChange={e => setField('address', e.target.value)}
+                          className={fieldCls('address')}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>City</FieldLabel>
+                        <input type="text" placeholder="City" value={formData.city} onChange={e => setField('city', e.target.value)} className={fieldCls('city')} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>State</FieldLabel>
+                        <input type="text" placeholder="State" value={formData.state} onChange={e => setField('state', e.target.value)} className={fieldCls('state')} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>Pincode</FieldLabel>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          placeholder="6-digit pincode"
+                          value={formData.pincode}
+                          onChange={e => setField('pincode', e.target.value.replace(/\D/g, ''))}
+                          className={fieldCls('pincode')}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <FieldLabel hint="Optional">Landmark</FieldLabel>
+                        <input type="text" placeholder="e.g. Near Metro Station" value={formData.landmark} onChange={e => setField('landmark', e.target.value)} className={fieldCls('landmark')} />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <FieldLabel hint="Optional">Location Details</FieldLabel>
+                        <input type="text" placeholder="e.g. 3rd floor, no lift" value={formData.location_details} onChange={e => setField('location_details', e.target.value)} className={fieldCls('location_details')} />
+                      </div>
+                    </div>
+                  </FormSection>
+
+                  <FormSection icon={ClipboardList} title="Service Details" subtitle="What needs to be done and when">
+                    <FieldLabel required hint="Select one">Type of Service</FieldLabel>
+                    <div
+                      role="radiogroup"
+                      aria-label="Type of Service"
+                      className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 rounded-xl ${missingKeys.includes('type_of_service') ? 'p-2 ring-2 ring-red-100 bg-red-50/40' : ''}`}
+                    >
+                      {servicesLoaded && allowedServices.length === 0 && (
+                        <div className="sm:col-span-2 lg:col-span-3 flex items-start gap-2 px-3.5 py-3 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-800">
+                          <AlertCircle size={16} className="flex-shrink-0 mt-0.5" />
+                          No service types are assigned to your account yet. Please contact the admin.
+                        </div>
+                      )}
+                      {allowedServices.map(service => {
+                        const selected = formData.type_of_service === service;
+                        return (
+                          <label
+                            key={service}
+                            className={`flex items-center gap-3 px-3.5 py-3 rounded-xl border cursor-pointer transition text-sm focus-within:ring-2 focus-within:ring-[#8ED26B]/30
+                              ${selected
+                                ? 'border-[#8ED26B] bg-[#8ED26B]/10 ring-1 ring-[#8ED26B] text-gray-900 font-semibold'
+                                : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50'}`}
+                          >
+                            <input
+                              type="radio"
+                              name="type_of_service"
+                              value={service}
+                              checked={selected}
+                              onChange={() => handleServiceTypeChange(service)}
+                              className="sr-only"
+                            />
+                            <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition ${selected ? 'border-[#8ED26B]' : 'border-gray-300'}`}>
+                              {selected && <span className="w-2 h-2 rounded-full bg-[#8ED26B]" />}
+                            </span>
+                            {service}
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
+                      <div>
+                        <FieldLabel required>Schedule Date</FieldLabel>
+                        <input
+                          type="date"
+                          value={formData.scheduled_date}
+                          onChange={e => setField('scheduled_date', e.target.value)}
+                          className={fieldCls('scheduled_date')}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel hint="Optional">Remarks / Special Comments</FieldLabel>
+                        <textarea
+                          placeholder="Anything our team should know (e.g. handle with care, call before arriving)"
+                          value={formData.remarks}
+                          onChange={e => setField('remarks', e.target.value)}
+                          rows={3}
+                          className={fieldCls('remarks', 'resize-none')}
+                        />
+                      </div>
+                    </div>
+                  </FormSection>
                 </div>
               )}
 
-              <div className="bg-[#8ED26B]/5 border border-[#8ED26B]/20 rounded-lg p-3">
-                <p className="text-xs text-[#8ED26B] font-semibold">Status: <StatusBadge status={viewOrder.status} /></p>
-              </div>
+              {/* STEP 2 — REVIEW */}
+              {formStep === 'review' && (
+                <div className="space-y-5">
+                  <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
+                    <AlertCircle size={18} className="flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-semibold">Please review before confirming</p>
+                      <p className="text-xs text-amber-700 mt-0.5">Make sure the details are correct. Click Edit on any section to change it.</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {[
+                      { label: 'Type of Service', value: formData.type_of_service, icon: ClipboardList },
+                      { label: 'Schedule Date', value: formatDate(formData.scheduled_date), icon: Calendar },
+                      { label: 'Customer', value: formData.customer_name, icon: User },
+                    ].map(({ label, value, icon: Icon }) => (
+                      <div key={label} className="flex items-center gap-3 bg-white rounded-xl border border-[#8ED26B]/40 px-4 py-3 shadow-sm min-w-0">
+                        <div className="w-9 h-9 rounded-lg bg-[#8ED26B]/15 text-[#4E9A2E] flex items-center justify-center flex-shrink-0">
+                          <Icon size={16} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{label}</p>
+                          <p className="text-sm font-bold text-gray-900 truncate">{value || '—'}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {renderSummary(formData, () => { setErrorMsg(''); setFormStep('form'); })}
+                </div>
+              )}
+
+              {/* STEP 3 — SUCCESS */}
+              {formStep === 'success' && createdOrder && (
+                <div className="space-y-6">
+                  <div className="text-center pt-2">
+                    <div className="mx-auto w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mb-4">
+                      <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/30">
+                        <Check size={26} strokeWidth={3} />
+                      </div>
+                    </div>
+                    <h3 className="text-xl font-bold text-gray-900">Order created successfully!</h3>
+                    <p className="text-sm text-gray-500 mt-1">
+                      {createdOrder.type_of_service} for <span className="font-semibold text-gray-700">{createdOrder.customer_name}</span>
+                      {createdOrder.scheduled_date ? <> on <span className="font-semibold text-gray-700">{formatDate(createdOrder.scheduled_date)}</span></> : null}
+                    </p>
+                  </div>
+                  {renderIdTiles(createdOrder)}
+                  {renderSummary(createdOrder)}
+                </div>
+              )}
             </div>
 
-            <div className="border-t border-gray-100 px-4 sm:px-6 py-4 flex flex-col sm:flex-row gap-3 bg-gray-50 rounded-b-2xl">
-              <button
-                onClick={() => { startEdit(viewOrder); setViewOrder(null); }}
-                className="flex-1 py-2.5 rounded-xl bg-[#8ED26B] text-white text-sm font-bold hover:brightness-95 transition flex items-center justify-center gap-2"
-              >
-                <Edit2 size={15} /> Edit Order
-              </button>
+            {/* Error inside popup */}
+            {errorMsg && formStep !== 'success' && (
+              <div className="mx-4 sm:mx-7 mt-3 flex items-start gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
+                <AlertCircle size={16} className="flex-shrink-0 mt-0.5" /> <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {/* Footer */}
+            <div className="px-4 sm:px-7 py-4 border-t border-gray-100 bg-white flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+              {formStep === 'form' && (
+                <>
+                  <p className="hidden sm:block text-xs text-gray-400"><span className="text-red-500">*</span> Required fields</p>
+                  <div className="flex flex-col-reverse sm:flex-row gap-3">
+                    <button
+                      type="button"
+                      onClick={closeModal}
+                      className="px-6 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleReview}
+                      className="px-6 py-2.5 rounded-xl text-white text-sm font-bold bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition flex items-center justify-center gap-1.5"
+                    >
+                      Review {editingOrder ? 'Changes' : 'Order'} <ChevronRight size={16} />
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {formStep === 'review' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => { setErrorMsg(''); setFormStep('form'); }}
+                    disabled={saving}
+                    className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <ChevronLeft size={16} /> Back to Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={saving}
+                    className="px-7 py-2.5 rounded-xl text-white text-sm font-bold bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    {saving
+                      ? <><Loader2 size={16} className="animate-spin" /> Saving…</>
+                      : <><Check size={16} /> {editingOrder ? 'Confirm & Save' : 'Confirm & Create Order'}</>}
+                  </button>
+                </>
+              )}
+
+              {formStep === 'success' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCreateNewOrder}
+                    className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition flex items-center justify-center gap-1.5"
+                  >
+                    <Plus size={16} /> Create Another Order
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeModal}
+                    className="px-8 py-2.5 rounded-xl text-white text-sm font-bold bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition"
+                  >
+                    Done
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══ View Order Popup ══ */}
+      {viewOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 backdrop-blur-sm sm:p-4"
+          onMouseDown={e => { if (e.target === e.currentTarget) setViewOrder(null); }}
+        >
+          <div role="dialog" aria-modal="true" className="w-full sm:max-w-3xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[96vh] sm:max-h-[92vh] overflow-hidden">
+            <div className="px-5 sm:px-7 py-4 border-b border-gray-100 bg-gradient-to-r from-[#8ED26B]/15 via-white to-white flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-[#8ED26B] text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                  <Eye size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-lg font-bold text-gray-900 truncate">{viewOrder.job_id || viewOrder.order_id}</h2>
+                  <p className="text-xs text-gray-500 truncate">
+                    {viewOrder.customer_name}{viewOrder.type_of_service ? ` · ${viewOrder.type_of_service}` : ''}
+                  </p>
+                </div>
+              </div>
               <button
                 onClick={() => setViewOrder(null)}
-                className="flex-1 px-5 py-2.5 rounded-xl border border-gray-200 text-gray-600 text-sm font-semibold hover:bg-gray-100 transition"
+                aria-label="Close"
+                className="w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition flex-shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-5 sm:py-6 bg-gray-50/70 space-y-5">
+              {renderIdTiles(viewOrder)}
+              {renderSummary(viewOrder)}
+            </div>
+
+            <div className="px-4 sm:px-7 py-4 border-t border-gray-100 bg-white flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
+              <button
+                onClick={() => setViewOrder(null)}
+                className="px-6 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition"
               >
                 Close
+              </button>
+              <button
+                onClick={() => { startEdit(viewOrder); setViewOrder(null); }}
+                className="px-6 py-2.5 rounded-xl text-white text-sm font-bold bg-[#8ED26B] hover:brightness-95 shadow-sm transition flex items-center justify-center gap-2"
+              >
+                <Edit2 size={15} /> Edit Order
               </button>
             </div>
           </div>
@@ -1630,7 +1989,7 @@ function ClientOrdersContent() {
 export default function ClientOrdersPage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading module...
       </div>

@@ -1,20 +1,33 @@
 'use client';
-import { useState, useRef, useEffect, Suspense, type RefObject } from 'react';
+import { useState, useRef, useEffect, Suspense, type RefObject, type ReactNode } from 'react';
 import { createClient } from '@/app/utils/supabase/client';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Plus, Search, Package, Upload, Eye, X, AlertCircle,
   CheckCircle, Loader2, Calendar, List, FilePlus, FileText, Image as ImageIcon,
   ClipboardCheck, ClipboardList, Hammer, Wrench, RefreshCcw, Trash2,
-  User, CalendarDays, PenLine, UploadCloud, Edit, Save, HelpCircle, XCircle
+  User, CalendarDays, PenLine, UploadCloud, Edit, Save, HelpCircle, XCircle,
+  MapPin, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { UploadLimitNotice, UploadRemainingBadge, useFileUploadGuard } from '@/app/components/FileUploadHelper';
 import { formatFileSize } from '@/app/utils/fileCompression';
+import ClientPageHeader from '@/app/components/client/ClientPageHeader';
+import { FormSection, FieldLabel } from '@/app/components/client/FormBits';
 
 // ══════════════════════════════════════════
 // Types & constants
 // ══════════════════════════════════════════
 type Tab = 'list' | 'create';
+type FormStep = 'form' | 'review' | 'success';
+
+const REQUIRED_PROJECT_FIELDS = [
+  { key: 'customer_name', name: 'Customer Name' },
+  { key: 'phone', name: 'Phone Number' },
+  { key: 'address', name: 'Address' },
+  { key: 'city', name: 'City' },
+  { key: 'state', name: 'State' },
+  { key: 'pincode', name: 'Pincode' },
+];
 type StatusFilter = 'all' | 'submitted' | 'assigned' | 'in_progress' | 'handed_to_countertop' | 'completed' | 'snag_reopened' | 'cancelled';
 type DateFilter = 'all' | 'today' | '7days' | '30days' | 'custom';
 
@@ -128,6 +141,9 @@ function ModularProjectsContent() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [activeTab, setActiveTab] = useState<Tab>('list');
+  const [formStep, setFormStep] = useState<FormStep>('form');
+  const [missingKeys, setMissingKeys] = useState<string[]>([]);
+  const [submittedProject, setSubmittedProject] = useState<any>(null);
 
   // Date Filter State
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
@@ -227,6 +243,74 @@ function ModularProjectsContent() {
     setErrorMsg('');
   };
 
+  const openCreateModal = () => {
+    resetForm();
+    setFormStep('form');
+    setMissingKeys([]);
+    setSubmittedProject(null);
+    setActiveTab('create');
+  };
+
+  const closeCreateModal = () => {
+    resetForm();
+    setFormStep('form');
+    setMissingKeys([]);
+    setSubmittedProject(null);
+    setActiveTab('list');
+  };
+
+  // Lock page scroll while the New Project popup is open
+  useEffect(() => {
+    if (activeTab !== 'create') return;
+    document.body.classList.add('overflow-hidden');
+    return () => document.body.classList.remove('overflow-hidden');
+  }, [activeTab]);
+
+  const clearMissing = (key: string) => {
+    if (missingKeys.includes(key)) setMissingKeys(prev => prev.filter(k => k !== key));
+  };
+
+  const setField = (key: string, value: string) => {
+    setFormData(prev => ({ ...prev, [key]: value }));
+    clearMissing(key);
+  };
+
+  const fieldCls = (key: string, extra = '') =>
+    `w-full px-3.5 py-2.5 rounded-lg text-sm outline-none transition bg-white text-gray-900 placeholder-gray-400 border ${missingKeys.includes(key)
+      ? 'border-red-300 ring-2 ring-red-100 focus:border-red-400'
+      : 'border-gray-200 hover:border-gray-300 focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20'} ${extra}`;
+
+  const validateProject = () => {
+    const missingFields = REQUIRED_PROJECT_FIELDS.filter(
+      f => !formData[f.key as keyof typeof formData]?.toString().trim()
+    );
+    const missingDocs = [
+      ...(files.drawings.length === 0 ? [{ key: 'drawings', name: 'Drawings' }] : []),
+      ...(files.site_photos.length === 0 ? [{ key: 'site_photos', name: 'Site Photos' }] : []),
+    ];
+    const all = [...missingFields, ...missingDocs];
+    setMissingKeys(all.map(f => f.key));
+    if (all.length > 0) {
+      setErrorMsg(
+        all.length === 1
+          ? `${all[0].name} ${missingDocs.length ? '(at least one file) ' : ''}is required.`
+          : `Please complete the required fields: ${all.map(f => f.name).join(', ')}.`
+      );
+      return false;
+    }
+    const sizeError = findOversizedFile(Object.values(files).flat());
+    if (sizeError) {
+      setErrorMsg(sizeError);
+      return false;
+    }
+    setErrorMsg('');
+    return true;
+  };
+
+  const handleReview = () => {
+    if (validateProject()) setFormStep('review');
+  };
+
   const handleFilePick = async (bucket: DocBucket, list: FileList | null) => {
     if (!list || list.length === 0) return;
     const validFiles = await processFiles(list, files[bucket]);
@@ -276,33 +360,8 @@ function ModularProjectsContent() {
       return;
     }
 
-    const required = [
-      { key: 'customer_name', name: 'Customer Name' },
-      { key: 'phone', name: 'Phone Number' },
-      { key: 'address', name: 'Address' },
-      { key: 'city', name: 'City' },
-      { key: 'state', name: 'State' },
-      { key: 'pincode', name: 'Pincode' },
-    ];
-    const missing = required.find(f => !formData[f.key as keyof typeof formData]?.toString().trim());
-    if (missing) {
-      setErrorMsg(`${missing.name} is required to submit a project.`);
-      return;
-    }
-    
-    // Validate mandatory documents
-    if (files.drawings.length === 0) {
-      setErrorMsg('At least one drawing is required to submit a project.');
-      return;
-    }
-    if (files.site_photos.length === 0) {
-      setErrorMsg('At least one site photo is required to submit a project.');
-      return;
-    }
-
-    const sizeError = findOversizedFile(Object.values(files).flat());
-    if (sizeError) {
-      setErrorMsg(sizeError);
+    if (!validateProject()) {
+      setFormStep('form');
       return;
     }
 
@@ -340,10 +399,14 @@ function ModularProjectsContent() {
       });
       await Promise.all(uploadTasks);
 
+      const docSummary = {} as Record<DocBucket, { name: string; size: number }[]>;
+      (Object.keys(files) as DocBucket[]).forEach(bucket => {
+        docSummary[bucket] = files[bucket].map(f => ({ name: f.name, size: f.size }));
+      });
+      setSubmittedProject({ ...inserted, docs: docSummary });
+      setFormStep('success');
       showSuccess('Project submitted successfully! Our team will review and assign a Job ID shortly.');
-      resetForm();
       fetchProjects(clientData.id);
-      setActiveTab('list');
     } catch (error: any) {
       // Roll back the half-created project so a failed upload doesn't leave an empty entry.
       if (createdProjectId) {
@@ -640,7 +703,7 @@ function ModularProjectsContent() {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading your workspace...
       </div>
@@ -648,16 +711,22 @@ function ModularProjectsContent() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 overflow-x-hidden pb-16">
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 overflow-x-hidden pb-16">
       <div className="max-w-[96rem] mx-auto px-4 sm:px-6 py-8">
 
         {/* Header */}
-        <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Modular Interior Installation</h1>
-            <p className="text-sm text-gray-500 mt-1">Submit and track your modular interior projects</p>
-          </div>
-        </div>
+        <ClientPageHeader
+          title="Modular Interior Installation"
+          subtitle="Submit and track your modular interior projects"
+          actions={
+            <button
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition"
+            >
+              <Plus size={16} /> New Project
+            </button>
+          }
+        />
 
         {/* Alerts */}
         {successMsg && (
@@ -665,7 +734,7 @@ function ModularProjectsContent() {
             <CheckCircle size={16} className="flex-shrink-0" /> {successMsg}
           </div>
         )}
-        {errorMsg && !deleteTarget && !snagTarget && !countertopTarget && !viewProject && !editTarget && (
+        {errorMsg && activeTab !== 'create' && !deleteTarget && !snagTarget && !countertopTarget && !viewProject && !editTarget && (
           <div className="mb-5 flex items-center gap-3 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
             <AlertCircle size={16} className="flex-shrink-0" /> {errorMsg}
           </div>
@@ -693,29 +762,10 @@ function ModularProjectsContent() {
         {/* Tabs container */}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-200 p-4 gap-4">
-            <div className="flex gap-0">
-              {([
-                { id: 'list', label: 'My Projects', icon: List },
-                { id: 'create', label: 'New Project', icon: FilePlus },
-              ] as { id: Tab; label: string; icon: any }[]).map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  onClick={() => { if (id === 'create') resetForm(); setActiveTab(id); }}
-                  className={`flex items-center gap-2 px-4 sm:px-6 py-3 text-sm font-semibold border-b-2 transition whitespace-nowrap
-                    ${activeTab === id
-                      ? 'border-[#8ED26B] text-[#8ED26B] bg-[#8ED26B]/5'
-                      : 'border-transparent text-gray-500 hover:text-gray-800 hover:bg-gray-50'}`}
-                >
-                  <Icon size={16} />
-                  <span className="hidden sm:inline">{label}</span>
-                  {id === 'list' && (
-                    <span className={`ml-1 px-2 py-0.5 rounded-full text-xs font-bold
-                      ${activeTab === 'list' ? 'bg-[#8ED26B] text-white' : 'bg-gray-100 text-gray-600'}`}>
-                      {filtered.length}
-                    </span>
-                  )}
-                </button>
-              ))}
+            <div className="flex items-center gap-2 px-1">
+              <List size={16} className="text-[#8ED26B]" />
+              <h2 className="text-sm font-bold text-gray-900">My Projects</h2>
+              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#8ED26B] text-white">{filtered.length}</span>
             </div>
 
             <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl border border-gray-200 flex-wrap">
@@ -734,8 +784,8 @@ function ModularProjectsContent() {
             </div>
           </div>
 
-          {/* ══ TAB — LIST ══ */}
-          {activeTab === 'list' && (
+          {/* ══ PROJECT LIST ══ */}
+          {(
             <div>
               <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="relative w-full sm:max-w-md">
@@ -801,7 +851,7 @@ function ModularProjectsContent() {
                           <p className="font-medium">No projects found</p>
                           {projects.length === 0 && (
                             <button
-                              onClick={() => { resetForm(); setActiveTab('create'); }}
+                              onClick={openCreateModal}
                               className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#8ED26B] text-white text-sm font-semibold hover:brightness-95 transition"
                             >
                               <Plus size={15} /> Submit First Project
@@ -892,7 +942,7 @@ function ModularProjectsContent() {
                     <p className="font-medium">No projects found</p>
                     {projects.length === 0 && (
                       <button
-                        onClick={() => { resetForm(); setActiveTab('create'); }}
+                        onClick={openCreateModal}
                         className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#8ED26B] text-white text-sm font-semibold hover:brightness-95 transition"
                       >
                         <Plus size={15} /> Submit First Project
@@ -972,193 +1022,370 @@ function ModularProjectsContent() {
             </div>
           )}
 
-          {/* ══ TAB — CREATE ══ */}
-          {activeTab === 'create' && (
-            <div className="p-4 sm:p-6 max-w-4xl mx-auto">
-              <div className="mb-8 pb-4 border-b border-gray-100">
-                <h2 className="text-lg font-bold text-gray-900">New Modular Interior Installation Request</h2>
-                <p className="text-xs text-gray-400 mt-1">Fill in the project details and attach the required documents.</p>
-              </div>
-
-              <div className="space-y-6 sm:space-y-8">
-                {/* Customer Info */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest flex items-center gap-2 mb-4">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Customer Info
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                        Customer Name <span className="text-red-400">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Enter customer name"
-                        value={formData.customer_name}
-                        onChange={e => setFormData({ ...formData, customer_name: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                        Phone Number <span className="text-red-400">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Enter phone number"
-                        value={formData.phone}
-                        onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-gray-600 mb-1.5">Email</label>
-                      <input
-                        type="email"
-                        placeholder="Enter email"
-                        value={formData.email}
-                        onChange={e => setFormData({ ...formData, email: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                {/* Site Address */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Site Address
-                  </p>
-                  <div className="space-y-4">
-                    <input
-                      type="text"
-                      placeholder="Address *"
-                      value={formData.address}
-                      onChange={e => setFormData({ ...formData, address: e.target.value })}
-                      className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                    />
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <input
-                        type="text"
-                        placeholder="City *"
-                        value={formData.city}
-                        onChange={e => setFormData({ ...formData, city: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                      />
-                      <input
-                        type="text"
-                        placeholder="State *"
-                        value={formData.state}
-                        onChange={e => setFormData({ ...formData, state: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Pincode *"
-                        value={formData.pincode}
-                        onChange={e => setFormData({ ...formData, pincode: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Landmark (Optional)"
-                        value={formData.landmark}
-                        onChange={e => setFormData({ ...formData, landmark: e.target.value })}
-                        className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400"
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                {/* Documents */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-3 flex items-center gap-2">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Documents
-                  </p>
-                  <UploadLimitNotice className="mb-4" />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {DOC_BUCKETS.map(({ key, label, hint, icon: Icon, accept }) => (
-                      <div key={key} className="bg-white border border-gray-200 rounded-xl p-4">
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Icon size={15} className="text-[#8ED26B] shrink-0" />
-                            <p className="text-sm font-semibold text-gray-800 truncate">
-                              {label} {(key === 'drawings' || key === 'site_photos') && <span className="text-red-400">*</span>}
-                            </p>
-                          </div>
-                          <UploadRemainingBadge files={files[key]} />
-                        </div>
-                        <p className="text-[11px] text-gray-400 mb-3">{hint}</p>
-
-                        <label className="cursor-pointer inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-gray-50 border border-dashed border-gray-300 text-gray-500 hover:bg-gray-100 transition">
-                          <Upload size={13} /> Choose files
-                          <input
-                            ref={fileRefs[key]}
-                            type="file"
-                            multiple
-                            accept={accept}
-                            onChange={e => handleFilePick(key, e.target.files)}
-                            className="hidden"
-                          />
-                        </label>
-
-                        {files[key].length > 0 && (
-                          <ul className="mt-3 space-y-1.5">
-                            {files[key].map((f, i) => (
-                              <li key={i} className="flex items-center justify-between gap-2 text-xs text-gray-600 bg-gray-50 rounded-lg px-2.5 py-1.5">
-                                <span className="truncate">{f.name}</span>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span className="text-[10px] text-gray-400 font-mono">{formatFileSize(f.size)}</span>
-                                  <button onClick={() => removeFile(key, i)} className="text-gray-400 hover:text-red-500 flex-shrink-0">
-                                    <X size={12} />
-                                  </button>
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                {/* Project details */}
-                <section className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-100">
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4 flex items-center gap-2">
-                    <span className="w-1.5 h-3 rounded-full bg-[#8ED26B]" /> Project Details
-                  </p>
-                  <textarea
-                    placeholder="Describe the scope of the modular interior project (Optional)"
-                    value={formData.project_details}
-                    onChange={e => setFormData({ ...formData, project_details: e.target.value })}
-                    rows={4}
-                    className="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-[#8ED26B] focus:ring-2 focus:ring-[#8ED26B]/20 transition bg-white placeholder:text-gray-400 resize-none"
-                  />
-                </section>
-              </div>
-
-              {/* Actions */}
-              <div className="flex flex-col sm:flex-row items-center justify-end gap-3 mt-8 pt-6 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => { resetForm(); setActiveTab('list'); }}
-                  className="w-full sm:w-auto px-6 py-2.5 rounded-lg border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition shadow-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="w-full sm:w-auto px-8 py-2.5 rounded-lg text-white text-sm font-semibold transition disabled:opacity-60 flex items-center justify-center gap-2 shadow-sm bg-[#8ED26B] hover:brightness-95"
-                >
-                  {saving ? (<><Loader2 size={16} className="animate-spin" /> Submitting…</>) : (<><Plus size={16} /> Submit Project</>)}
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
+
+      {/* ══ New Project Popup ══ */}
+      {activeTab === 'create' && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 backdrop-blur-sm sm:p-4"
+          onMouseDown={e => { if (e.target === e.currentTarget && !saving) closeCreateModal(); }}
+          onKeyDown={e => { if (e.key === 'Escape' && !saving) closeCreateModal(); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            autoFocus
+            className="w-full sm:max-w-4xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[96vh] sm:max-h-[92vh] overflow-hidden outline-none"
+          >
+            {/* Header */}
+            <div className="px-5 sm:px-7 pt-5 pb-4 border-b border-gray-100 bg-gradient-to-r from-[#8ED26B]/15 via-white to-white">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm text-white ${formStep === 'success' ? 'bg-emerald-500' : 'bg-[#8ED26B]'}`}>
+                    {formStep === 'success' ? <CheckCircle size={20} /> : <FilePlus size={20} />}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold text-gray-900 truncate">
+                      {formStep === 'success' ? 'Project Submitted' : 'New Modular Interior Project'}
+                    </h2>
+                    <p className="text-xs text-gray-500 truncate">
+                      {formStep === 'form' && 'Fill in the project details and attach the required documents.'}
+                      {formStep === 'review' && 'Check everything below before you submit.'}
+                      {formStep === 'success' && 'Our team will review it and assign a Job ID shortly.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeCreateModal}
+                  disabled={saving}
+                  aria-label="Close"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition disabled:opacity-40 flex-shrink-0"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {formStep !== 'success' && (
+                <div className="flex items-center gap-3 mt-4 text-xs font-semibold">
+                  <div className="flex items-center gap-2 text-gray-900">
+                    <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] ${formStep === 'review' ? 'bg-[#8ED26B] text-white' : 'bg-gray-900 text-white'}`}>
+                      {formStep === 'review' ? <CheckCircle size={12} /> : '1'}
+                    </span>
+                    Project Details
+                  </div>
+                  <div className={`h-px w-10 sm:w-16 ${formStep === 'review' ? 'bg-[#8ED26B]' : 'bg-gray-200'}`} />
+                  <div className={`flex items-center gap-2 ${formStep === 'review' ? 'text-gray-900' : 'text-gray-400'}`}>
+                    <span className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] ${formStep === 'review' ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-400'}`}>2</span>
+                    Review &amp; Submit
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-5 sm:py-6 bg-gray-50/70">
+
+              {/* STEP 1 — FORM */}
+              {formStep === 'form' && (
+                <div className="space-y-5">
+                  <FormSection icon={User} title="Customer Details" subtitle="Who the installation is for">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>Customer Name</FieldLabel>
+                        <input type="text" placeholder="e.g. Rahul Sharma" value={formData.customer_name}
+                          onChange={e => setField('customer_name', e.target.value)} className={fieldCls('customer_name')} />
+                      </div>
+                      <div>
+                        <FieldLabel required>Phone Number</FieldLabel>
+                        <input type="tel" inputMode="tel" placeholder="10-digit mobile number" value={formData.phone}
+                          onChange={e => setField('phone', e.target.value)} className={fieldCls('phone')} />
+                      </div>
+                      <div>
+                        <FieldLabel hint="Optional">Email</FieldLabel>
+                        <input type="email" placeholder="name@example.com" value={formData.email}
+                          onChange={e => setField('email', e.target.value)} className={fieldCls('email')} />
+                      </div>
+                    </div>
+                  </FormSection>
+
+                  <FormSection icon={MapPin} title="Site Address" subtitle="Where the installation will take place">
+                    <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
+                      <div className="sm:col-span-6">
+                        <FieldLabel required>Address</FieldLabel>
+                        <input type="text" placeholder="House / flat no., street, area" value={formData.address}
+                          onChange={e => setField('address', e.target.value)} className={fieldCls('address')} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>City</FieldLabel>
+                        <input type="text" placeholder="City" value={formData.city}
+                          onChange={e => setField('city', e.target.value)} className={fieldCls('city')} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>State</FieldLabel>
+                        <input type="text" placeholder="State" value={formData.state}
+                          onChange={e => setField('state', e.target.value)} className={fieldCls('state')} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <FieldLabel required>Pincode</FieldLabel>
+                        <input type="text" inputMode="numeric" maxLength={6} placeholder="6-digit pincode" value={formData.pincode}
+                          onChange={e => setField('pincode', e.target.value.replace(/\D/g, ''))} className={fieldCls('pincode')} />
+                      </div>
+                      <div className="sm:col-span-6">
+                        <FieldLabel hint="Optional">Landmark</FieldLabel>
+                        <input type="text" placeholder="e.g. Near Metro Station" value={formData.landmark}
+                          onChange={e => setField('landmark', e.target.value)} className={fieldCls('landmark')} />
+                      </div>
+                    </div>
+                  </FormSection>
+
+                  <FormSection icon={UploadCloud} title="Documents" subtitle="Drawings and site photos are required">
+                    <UploadLimitNotice className="mb-4" />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {DOC_BUCKETS.map(({ key, label, hint, icon: Icon, accept }) => {
+                        const required = key === 'drawings' || key === 'site_photos';
+                        const missing = missingKeys.includes(key);
+                        const count = files[key].length;
+                        return (
+                          <div
+                            key={key}
+                            className={`rounded-xl border p-4 transition ${missing
+                              ? 'border-red-300 ring-2 ring-red-100 bg-red-50/40'
+                              : count > 0 ? 'border-[#8ED26B]/50 bg-[#8ED26B]/5' : 'border-gray-200 bg-white'}`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-8 rounded-lg bg-[#8ED26B]/15 text-[#4E9A2E] flex items-center justify-center flex-shrink-0">
+                                  <Icon size={15} />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-gray-800 truncate">
+                                    {label} {required && <span className="text-red-500">*</span>}
+                                  </p>
+                                  <p className="text-[11px] text-gray-400 truncate">{hint}</p>
+                                </div>
+                              </div>
+                              <UploadRemainingBadge files={files[key]} />
+                            </div>
+
+                            <label className="mt-3 flex flex-col items-center justify-center gap-1 px-3 py-4 rounded-lg border-2 border-dashed border-gray-200 bg-white text-gray-500 hover:border-[#8ED26B] hover:bg-[#8ED26B]/5 hover:text-[#4E9A2E] cursor-pointer transition text-center focus-within:ring-2 focus-within:ring-[#8ED26B]/30">
+                              <Upload size={18} />
+                              <span className="text-xs font-semibold">{count > 0 ? 'Add more files' : 'Click to choose files'}</span>
+                              <input
+                                ref={fileRefs[key]}
+                                type="file"
+                                multiple
+                                accept={accept}
+                                onChange={e => { handleFilePick(key, e.target.files); clearMissing(key); }}
+                                className="sr-only"
+                              />
+                            </label>
+
+                            {count > 0 && (
+                              <ul className="mt-3 space-y-1.5">
+                                {files[key].map((f, i) => (
+                                  <li key={i} className="flex items-center justify-between gap-2 text-xs text-gray-700 bg-white border border-gray-100 rounded-lg px-2.5 py-1.5">
+                                    <span className="truncate">{f.name}</span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="text-[10px] text-gray-400 font-mono">{formatFileSize(f.size)}</span>
+                                      <button type="button" onClick={() => removeFile(key, i)} aria-label={`Remove ${f.name}`} className="text-gray-400 hover:text-red-500">
+                                        <X size={12} />
+                                      </button>
+                                    </div>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </FormSection>
+
+                  <FormSection icon={ClipboardList} title="Project Details" subtitle="Scope of the modular interior work">
+                    <FieldLabel hint="Optional">Description</FieldLabel>
+                    <textarea
+                      placeholder="e.g. Modular kitchen with tall unit, 2 wardrobes in bedrooms, TV unit in living room"
+                      value={formData.project_details}
+                      onChange={e => setField('project_details', e.target.value)}
+                      rows={4}
+                      className={fieldCls('project_details', 'resize-none')}
+                    />
+                  </FormSection>
+                </div>
+              )}
+
+              {/* STEP 2 — REVIEW / STEP 3 — SUCCESS share the summary */}
+              {(formStep === 'review' || (formStep === 'success' && submittedProject)) && (
+                <div className="space-y-5">
+                  {formStep === 'review' ? (
+                    <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
+                      <AlertCircle size={18} className="flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-sm font-semibold">Please review before submitting</p>
+                        <p className="text-xs text-amber-700 mt-0.5">Make sure the details and documents are correct. Click Edit on any section to change it.</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center pt-2">
+                      <div className="mx-auto w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mb-4">
+                        <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/30">
+                          <CheckCircle size={26} />
+                        </div>
+                      </div>
+                      <h3 className="text-xl font-bold text-gray-900">Project submitted successfully!</h3>
+                      <p className="text-sm text-gray-500 mt-1">
+                        Installation request for <span className="font-semibold text-gray-700">{submittedProject.customer_name}</span> in {submittedProject.city}
+                      </p>
+                      <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2">
+                        <StatusBadge status="submitted" />
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200">
+                          Job ID: {submittedProject.job_id || 'assigned after review'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {(() => {
+                    const d = formStep === 'success' ? submittedProject : formData;
+                    const docs: Record<DocBucket, { name: string; size: number }[]> = formStep === 'success' ? submittedProject.docs : files;
+                    const goEdit = formStep === 'review' ? () => { setErrorMsg(''); setFormStep('form'); } : undefined;
+                    const Card = ({ title, icon: Icon, children }: { title: string; icon: any; children: ReactNode }) => (
+                      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+                        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 bg-gray-50/70">
+                          <div className="flex items-center gap-2">
+                            <Icon size={15} className="text-[#4E9A2E]" />
+                            <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider">{title}</h4>
+                          </div>
+                          {goEdit && (
+                            <button type="button" onClick={goEdit} className="flex items-center gap-1 text-xs font-semibold text-[#4E9A2E] hover:underline">
+                              <Edit size={12} /> Edit
+                            </button>
+                          )}
+                        </div>
+                        <div className="p-4">{children}</div>
+                      </div>
+                    );
+                    const Row = ({ label, value, full }: { label: string; value: any; full?: boolean }) => (
+                      <div className={full ? 'col-span-2' : ''}>
+                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{label}</dt>
+                        <dd className="mt-0.5 text-sm font-medium text-gray-900 break-words">{value || <span className="text-gray-300">—</span>}</dd>
+                      </div>
+                    );
+                    return (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {Card({ title: 'Customer', icon: User, children: (
+                            <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                              {Row({ label: 'Customer Name', value: d.customer_name, full: true })}
+                              {Row({ label: 'Phone', value: d.phone })}
+                              {Row({ label: 'Email', value: d.email })}
+                            </dl>
+                          ) })}
+                          {Card({ title: 'Site Address', icon: MapPin, children: (
+                            <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                              {Row({ label: 'Address', value: d.address, full: true })}
+                              {Row({ label: 'City', value: d.city })}
+                              {Row({ label: 'State', value: d.state })}
+                              {Row({ label: 'Pincode', value: d.pincode })}
+                              {Row({ label: 'Landmark', value: d.landmark })}
+                            </dl>
+                          ) })}
+                        </div>
+                        {Card({ title: 'Documents', icon: UploadCloud, children: (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {DOC_BUCKETS.map(({ key, label, icon: Icon }) => (
+                              <div key={key} className="rounded-lg border border-gray-100 bg-gray-50/60 p-3">
+                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                  <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-700">
+                                    <Icon size={13} className="text-[#4E9A2E]" /> {label}
+                                  </span>
+                                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${docs[key].length ? 'bg-[#8ED26B]/15 text-[#4E9A2E]' : 'bg-gray-100 text-gray-400'}`}>
+                                    {docs[key].length} file{docs[key].length !== 1 ? 's' : ''}
+                                  </span>
+                                </div>
+                                {docs[key].length > 0 ? (
+                                  <ul className="space-y-0.5">
+                                    {docs[key].map((f, i) => (
+                                      <li key={i} className="flex items-center justify-between gap-2 text-[11px] text-gray-600">
+                                        <span className="truncate">{f.name}</span>
+                                        <span className="font-mono text-gray-400 shrink-0">{formatFileSize(f.size)}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : <p className="text-[11px] text-gray-300">No files</p>}
+                              </div>
+                            ))}
+                          </div>
+                        ) })}
+                        {Card({ title: 'Project Details', icon: ClipboardList, children: (
+                          <p className="text-sm text-gray-700 whitespace-pre-wrap">{d.project_details || <span className="text-gray-300">—</span>}</p>
+                        ) })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+
+            {/* Error inside popup */}
+            {errorMsg && formStep !== 'success' && (
+              <div className="mx-4 sm:mx-7 mt-3 flex items-start gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
+                <AlertCircle size={16} className="flex-shrink-0 mt-0.5" /> <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {/* Footer */}
+            <div className="px-4 sm:px-7 py-4 border-t border-gray-100 bg-white flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+              {formStep === 'form' && (
+                <>
+                  <p className="hidden sm:block text-xs text-gray-400"><span className="text-red-500">*</span> Required fields</p>
+                  <div className="flex flex-col-reverse sm:flex-row gap-3">
+                    <button type="button" onClick={closeCreateModal}
+                      className="px-6 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition">
+                      Cancel
+                    </button>
+                    <button type="button" onClick={handleReview}
+                      className="px-6 py-2.5 rounded-xl text-white text-sm font-bold bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition flex items-center justify-center gap-1.5">
+                      Review Project <ChevronRight size={16} />
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {formStep === 'review' && (
+                <>
+                  <button type="button" onClick={() => { setErrorMsg(''); setFormStep('form'); }} disabled={saving}
+                    className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition flex items-center justify-center gap-1.5 disabled:opacity-50">
+                    <ChevronLeft size={16} /> Back to Edit
+                  </button>
+                  <button type="button" onClick={handleSave} disabled={saving}
+                    className="px-7 py-2.5 rounded-xl text-white text-sm font-bold bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition flex items-center justify-center gap-2 disabled:opacity-60">
+                    {saving
+                      ? <><Loader2 size={16} className="animate-spin" /> Uploading &amp; submitting…</>
+                      : <><CheckCircle size={16} /> Confirm &amp; Submit Project</>}
+                  </button>
+                </>
+              )}
+
+              {formStep === 'success' && (
+                <>
+                  <button type="button" onClick={openCreateModal}
+                    className="px-5 py-2.5 rounded-xl border border-gray-200 text-gray-700 text-sm font-semibold hover:bg-gray-50 bg-white transition flex items-center justify-center gap-1.5">
+                    <Plus size={16} /> Submit Another Project
+                  </button>
+                  <button type="button" onClick={closeCreateModal}
+                    className="px-8 py-2.5 rounded-xl text-white text-sm font-bold bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition">
+                    Done
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════ */}
       {/* ══ MODALS: VIEW DETAILS ══ */}
@@ -1639,7 +1866,7 @@ function ModularProjectsContent() {
 export default function ModularProjectsPage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading module...
       </div>

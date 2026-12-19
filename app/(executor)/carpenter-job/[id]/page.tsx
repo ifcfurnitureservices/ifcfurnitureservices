@@ -294,7 +294,7 @@ export default function CarpenterJobDetailPage() {
   // ── Loading & Not Found States ──
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
         <Loader2 size={40} className="animate-spin text-[#8ED26B]" />
         <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Loading Project...</p>
       </div>
@@ -303,7 +303,7 @@ export default function CarpenterJobDetailPage() {
 
   if (notFound || !project) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
         <Briefcase size={56} className="text-gray-200 mb-4" />
         <h2 className="text-lg font-bold text-gray-700 mb-2">Project Not Found</h2>
         <p className="text-sm text-gray-400 mb-6 max-w-sm">This site may have been removed or the link is incorrect.</p>
@@ -320,7 +320,7 @@ export default function CarpenterJobDetailPage() {
 
   if (!isPending && !isRejected) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
         <Loader2 size={40} className="animate-spin text-[#8ED26B]" />
         <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Opening Workspace...</p>
       </div>
@@ -352,7 +352,7 @@ export default function CarpenterJobDetailPage() {
   });
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col font-sans text-gray-800">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col font-sans text-gray-800">
       <style>{`
         @keyframes routePulse {
           0%, 100% { transform: scale(1); opacity: 0.6; }
@@ -367,7 +367,7 @@ export default function CarpenterJobDetailPage() {
       `}</style>
 
       {/* ================================= HEADER ================================= */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
+      <header className="sticky top-16 z-20 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 sm:h-20 flex items-center gap-3 sm:gap-4">
           <button onClick={() => router.push('/my-orders')} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200/60 hover:bg-gray-100 transition-all text-gray-600 shrink-0">
             <ArrowLeft size={18} />
@@ -572,7 +572,7 @@ export default function CarpenterJobDetailPage() {
 
         {/* ── ACTION FOOTER (Pending Only) ── */}
         {isPending && (
-          <section className="fixed sm:sticky bottom-0 sm:bottom-4 left-0 right-0 mt-auto bg-white/95 backdrop-blur-xl border-t sm:border border-gray-200 sm:rounded-2xl p-3 sm:p-4 shadow-lg grid grid-cols-2 gap-2.5 sm:gap-3 max-w-3xl sm:mx-auto w-full z-10">
+          <section className="fixed sm:sticky bottom-0 sm:bottom-4 left-0 md:left-auto right-0 mt-auto bg-white/95 backdrop-blur-xl border-t sm:border border-gray-200 sm:rounded-2xl p-3 sm:p-4 shadow-lg grid grid-cols-2 gap-2.5 sm:gap-3 max-w-3xl sm:mx-auto w-full z-10">
             <button
               onClick={openSelfieModal}
               disabled={submitting}

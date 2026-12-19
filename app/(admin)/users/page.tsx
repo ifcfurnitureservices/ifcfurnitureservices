@@ -1,16 +1,16 @@
 'use client';
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { createClient } from '@/app/utils/supabase/client';
-import { Plus, Trash2, Edit2, UserX, UserCheck, Search, Users, Eye, EyeOff, Copy, Share2, Check, X, ChevronDown, ArrowLeft } from 'lucide-react';
+import { Plus, Trash2, Edit2, UserX, UserCheck, Search, Users, Eye, EyeOff, Copy, Share2, Check, X, ChevronDown } from 'lucide-react';
 import { APP_PAGES } from '@/app/utils/pages';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 export default function UsersPage() {
   const supabase = createClient();
-  const router = useRouter();
   const [users, setUsers] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [editingUser, setEditingUser] = useState<any>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [formData, setFormData] = useState<{
     name: string;
     email: string;
@@ -90,6 +90,7 @@ export default function UsersPage() {
     }
     setSaving(false);
     resetForm();
+    setFormOpen(false);
     fetchUsers();
     setTimeout(() => setSuccessMsg(''), 3000);
   };
@@ -105,6 +106,11 @@ export default function UsersPage() {
     fetchUsers();
   };
 
+  const closeForm = () => {
+    resetForm();
+    setFormOpen(false);
+  };
+
   const resetForm = () => {
     setEditingUser(null);
     setFormData({ name: '', email: '', phone: '', password: '', category: '', permissions: [] });
@@ -113,6 +119,7 @@ export default function UsersPage() {
   };
 
   const startEdit = (user: any) => {
+    setFormOpen(true);
     setEditingUser(user);
     setFormData({ 
       name: user.full_name, 
@@ -185,23 +192,22 @@ Please keep these credentials safe.
   const activeCount = users.filter(u => u.status === 'active').length;
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
-      <div className="mb-6 flex items-center gap-3">
-        <button
-          onClick={() => router.back()}
-          title="Go back"
-          className="w-10 h-10 flex items-center justify-center rounded-xl text-white transition shrink-0"
-          style={{ backgroundColor: '#8ED26B' }}
-          onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#76c55d')}
-          onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#8ED26B')}
-        >
-          <ArrowLeft size={18} />
-        </button>
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">User Credentials</h1>
-          <p className="text-sm text-gray-400 mt-1">Manage and monitor all registered users</p>
+    <div>
+      <PageHeader
+        title="User Credentials"
+        subtitle="Manage and monitor all registered users"
+        actions={
+          <button onClick={() => { resetForm(); setFormOpen(true); }} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition">
+            <Plus size={16} /> Add User
+          </button>
+        }
+      />
+
+      {successMsg && !formOpen && (
+        <div className="mb-5 flex items-center gap-3 px-4 py-3 bg-green-50 border border-green-200 rounded-xl text-sm text-green-700 font-medium">
+          <Check size={16} className="flex-shrink-0" /> {successMsg}
         </div>
-      </div>
+      )}
 
       {/* Stats Row */}
       <div className="grid grid-cols-3 gap-4 mb-6">
@@ -301,15 +307,23 @@ Please keep these credentials safe.
           </div>
         </div>
 
-        {/* RIGHT — Create / Edit Panel */}
-        <div className="w-80 flex-shrink-0">
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-            <div className="flex items-center justify-between mb-6">
+      </div>
+
+      {/* Create / Edit popup */}
+      {formOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 backdrop-blur-sm sm:p-4"
+          onMouseDown={e => { if (e.target === e.currentTarget && !saving) closeForm(); }}
+          onKeyDown={e => { if (e.key === 'Escape' && !saving) closeForm(); }}
+        >
+        <div role="dialog" aria-modal="true" tabIndex={-1} autoFocus className="w-full sm:max-w-4xl max-h-[96vh] sm:max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl outline-none">
+          <div className="bg-white sm:rounded-2xl rounded-t-2xl shadow-2xl p-6 sm:p-7">
+            <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-100">
               <div>
                 <h2 className="text-base font-bold text-gray-800">{editingUser ? 'Edit User' : 'Add New User'}</h2>
                 <p className="text-xs text-gray-400 mt-0.5">{editingUser ? `Editing: ${editingUser.full_name}` : 'Fill in details to create'}</p>
               </div>
-              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#8ED26B' }} />
+              <button type="button" onClick={closeForm} aria-label="Close" className="w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition"><X size={18} /></button>
             </div>
 
             {successMsg && (
@@ -319,7 +333,7 @@ Please keep these credentials safe.
               <div className="mb-4 px-4 py-3 bg-red-50 border border-red-100 rounded-xl text-sm text-red-600">{errorMsg}</div>
             )}
 
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-500 mb-1.5">Full Name</label>
                 <input className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:border-[#8ED26B] transition text-gray-900 placeholder-gray-400" placeholder="Enter full name" value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })} />
@@ -363,7 +377,7 @@ Please keep these credentials safe.
               </div>
 
               {/* CUSTOM PAGE PERMISSIONS — list with small select boxes */}
-              <div>
+              <div className="md:col-span-2">
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-semibold text-gray-500">In-house users Permissions</label>
                   <div className="flex items-center gap-2">
@@ -385,7 +399,7 @@ Please keep these credentials safe.
                   </div>
                 </div>
 
-                <div className="border border-gray-200 rounded-xl max-h-48 overflow-y-auto divide-y divide-gray-100">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {APP_PAGES.map(page => {
                     const active = formData.permissions.includes(page.key);
                     return (
@@ -393,7 +407,7 @@ Please keep these credentials safe.
                         key={page.key}
                         type="button"
                         onClick={() => toggleFormPermission(page.key)}
-                        className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${active ? 'bg-[#f4fced]' : 'hover:bg-gray-50'}`}
+                        className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-left rounded-xl border transition-colors ${active ? 'bg-[#f4fced] border-[#8ED26B]/50' : 'border-gray-200 hover:bg-gray-50'}`}
                       >
                         <span
                           className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-all ${
@@ -420,11 +434,11 @@ Please keep these credentials safe.
                 </p>
               </div>
 
-              <button onClick={handleSave} disabled={saving} className="w-full py-3 mt-2 rounded-xl text-white text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2" style={{ backgroundColor: '#8ED26B' }} onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#76c55d')} onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#8ED26B')}>
+              <button onClick={handleSave} disabled={saving} className="md:col-span-2 w-full py-3 rounded-xl text-white text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2" style={{ backgroundColor: '#8ED26B' }} onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#76c55d')} onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#8ED26B')}>
                 {saving ? 'Saving...' : editingUser ? 'Update User' : <><Plus size={16} /> Create User</>}
               </button>
               {editingUser && (
-                <button onClick={resetForm} className="w-full py-2.5 rounded-xl text-sm font-medium text-gray-500 hover:bg-gray-100 transition">Cancel Edit</button>
+                <button onClick={closeForm} className="md:col-span-2 w-full py-2.5 rounded-xl text-sm font-medium text-gray-500 hover:bg-gray-100 transition">Cancel Edit</button>
               )}
             </div>
           </div>
@@ -433,7 +447,8 @@ Please keep these credentials safe.
             <span style={{ color: '#6ab84e' }} className="font-semibold">Tip:</span> Use <Copy size={10} className="inline mx-0.5" /> to copy or <Share2 size={10} className="inline mx-0.5" /> to share credentials.
           </div>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* Share Modal */}
       {shareUser && (

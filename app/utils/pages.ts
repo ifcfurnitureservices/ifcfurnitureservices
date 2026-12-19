@@ -1,6 +1,6 @@
 export const APP_PAGES = [
   { key: 'dashboard', label: 'Dashboard', path: '/dashboard' },
-  { key: 'orders', label: 'Order Intake', path: '/orders' },
+  { key: 'orders', label: 'Furniture Orders', path: '/orders' },
   { key: 'schedule', label: 'Orders Schedule', path: '/schedule' },
   { key: 'execution-reports', label: 'Execution Reports', path: '/execution-reports' },
   { key: 'reports', label: 'Reports', path: '/reports' },

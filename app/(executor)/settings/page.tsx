@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  ArrowLeft,
   User,
   LogOut,
   RefreshCw,
@@ -16,6 +15,7 @@ import {
   CircleUser,
   Package
 } from 'lucide-react';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -65,30 +65,18 @@ export default function SettingsPage() {
 
   if (!userData) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center">
         <Loader2 size={40} className="animate-spin text-[#8ED26B]" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col font-sans text-gray-800">
-
-      {/* ================================= HEADER ================================= */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-20 flex items-center gap-4">
-          <button
-            onClick={() => router.back()}
-            className="p-2.5 rounded-xl bg-gray-50 border border-gray-200/60 hover:bg-gray-100 transition-all text-gray-600 shrink-0"
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <h1 className="text-lg font-black text-gray-900">App Settings</h1>
-        </div>
-      </header>
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col font-sans text-gray-800">
 
       {/* ================================= MAIN ================================= */}
       <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <PageHeader title="App Settings" subtitle="Your profile, app preferences and account" />
 
         {/* ── 1. User Profile ── */}
         <section className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">

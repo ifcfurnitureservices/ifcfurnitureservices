@@ -1,8 +1,8 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { createClient } from '@/app/utils/supabase/client';
-import { Plus, Trash2, Edit2, UserX, UserCheck, Search, Users, Eye, EyeOff, Copy, Share2, Check, X, Briefcase, Building, MapPin, RefreshCw, ArrowLeft } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { Plus, Trash2, Edit2, UserX, UserCheck, Search, Users, Eye, EyeOff, Copy, Share2, Check, X, Briefcase, Building, MapPin, RefreshCw, Sofa, Layers } from 'lucide-react';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 const SERVICES = [
   'Delivery',
@@ -14,12 +14,17 @@ const SERVICES = [
   'Store Display Setup'
 ];
 
+// Client categories. "Modular Interior" is saved in the same clients.service_type list,
+// so no database change is needed; Furniture is on when any furniture service is assigned.
+const MODULAR_CATEGORY = 'Modular Interior';
+
 export default function ClientsPage() {
   const supabase = createClient();
-  const router = useRouter();
   const [clients, setClients] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [editingClient, setEditingClient] = useState<any>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [furnitureOn, setFurnitureOn] = useState(false);
   const [formData, setFormData] = useState({ 
     name: '', 
     email: '', 
@@ -80,20 +85,35 @@ export default function ClientsPage() {
     setNextSeq(nextSequence);
   };
 
-  const handleServiceCheckboxChange = (service: string) => {
-    setFormData(prev => {
-      const currentServices = prev.service_type || [];
-      const isChecked = currentServices.includes(service);
-      const updatedServices = isChecked 
-        ? currentServices.filter(s => s !== service)
-        : [...currentServices, service];
-      return { ...prev, service_type: updatedServices };
-    });
+  const modularOn = (formData.service_type || []).includes(MODULAR_CATEGORY);
+  const furnitureServices = (formData.service_type || []).filter(s => SERVICES.includes(s));
+
+  const setFurnitureServices = (next: string[]) => {
+    setFormData(prev => ({
+      ...prev,
+      service_type: [...next, ...(prev.service_type.includes(MODULAR_CATEGORY) ? [MODULAR_CATEGORY] : [])],
+    }));
+  };
+
+  const toggleFurniture = () => {
+    if (furnitureOn) setFurnitureServices([]);
+    setFurnitureOn(!furnitureOn);
+  };
+
+  const toggleModular = () => {
+    setFormData(prev => ({
+      ...prev,
+      service_type: prev.service_type.includes(MODULAR_CATEGORY)
+        ? prev.service_type.filter(s => s !== MODULAR_CATEGORY)
+        : [...prev.service_type, MODULAR_CATEGORY],
+    }));
   };
 
   const handleSave = async () => {
     if (!formData.name || !formData.email) { setErrorMsg('Name and email are required.'); return; }
     if (!editingClient && !formData.password) { setErrorMsg('Password is required.'); return; }
+    if (!furnitureOn && !modularOn) { setErrorMsg('Select at least one client category: Furniture or Modular Interior.'); return; }
+    if (furnitureOn && furnitureServices.length === 0) { setErrorMsg('Select at least one Furniture service type.'); return; }
     setSaving(true);
     setErrorMsg('');
 
@@ -124,6 +144,7 @@ export default function ClientsPage() {
     }
     setSaving(false);
     resetForm();
+    setFormOpen(false);
     fetchClients();
     fetchNextSequence(); // Update sequence for the next creation
     setTimeout(() => setSuccessMsg(''), 3000);
@@ -142,15 +163,23 @@ export default function ClientsPage() {
     fetchClients();
   };
 
+  const closeForm = () => {
+    resetForm();
+    setFormOpen(false);
+  };
+
   const resetForm = () => {
     setEditingClient(null);
     setFormData({ name: '', email: '', password: '', service_type: [], client_id: '', company_name: '', company_address: '', pincode: '' });
+    setFurnitureOn(false);
     setErrorMsg('');
     setShowPassword(false);
     fetchNextSequence();
   };
 
   const startEdit = (client: any) => {
+    setFormOpen(true);
+    setFurnitureOn(Array.isArray(client.service_type) && client.service_type.some((s: string) => SERVICES.includes(s)));
     setEditingClient(client);
     setFormData({ 
       name: client.full_name, 
@@ -225,23 +254,22 @@ Please keep these credentials safe.
   const activeCount = clients.filter(c => c.status === 'active').length;
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
-      <div className="mb-6 flex items-center gap-3">
-        <button
-          onClick={() => router.back()}
-          title="Go back"
-          className="w-10 h-10 flex items-center justify-center rounded-xl text-white transition shrink-0"
-          style={{ backgroundColor: '#8ED26B' }}
-          onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#76c55d')}
-          onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#8ED26B')}
-        >
-          <ArrowLeft size={18} />
-        </button>
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Client Credentials</h1>
-          <p className="text-sm text-gray-400 mt-1">Manage and monitor all registered clients and their services</p>
+    <div>
+      <PageHeader
+        title="Client Credentials"
+        subtitle="Manage and monitor all registered clients and their services"
+        actions={
+          <button onClick={() => { resetForm(); setFormOpen(true); }} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition">
+            <Plus size={16} /> Add Client
+          </button>
+        }
+      />
+
+      {successMsg && !formOpen && (
+        <div className="mb-5 flex items-center gap-3 px-4 py-3 bg-green-50 border border-green-200 rounded-xl text-sm text-green-700 font-medium">
+          <Check size={16} className="flex-shrink-0" /> {successMsg}
         </div>
-      </div>
+      )}
 
       {/* Stats Row */}
       <div className="grid grid-cols-3 gap-4 mb-6">
@@ -366,15 +394,23 @@ Please keep these credentials safe.
           </div>
         </div>
 
-        {/* RIGHT — Create / Edit Panel */}
-        <div className="w-80 flex-shrink-0">
-          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-            <div className="flex items-center justify-between mb-6">
+      </div>
+
+      {/* Create / Edit popup */}
+      {formOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/50 backdrop-blur-sm sm:p-4"
+          onMouseDown={e => { if (e.target === e.currentTarget && !saving) closeForm(); }}
+          onKeyDown={e => { if (e.key === 'Escape' && !saving) closeForm(); }}
+        >
+        <div role="dialog" aria-modal="true" tabIndex={-1} autoFocus className="w-full sm:max-w-4xl max-h-[96vh] sm:max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl outline-none">
+          <div className="bg-white sm:rounded-2xl rounded-t-2xl shadow-2xl p-6 sm:p-7">
+            <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-100">
               <div>
                 <h2 className="text-base font-bold text-gray-800">{editingClient ? 'Edit Client' : 'Add New Client'}</h2>
                 <p className="text-xs text-gray-400 mt-0.5">{editingClient ? `Editing: ${editingClient.full_name}` : 'Fill in details to create'}</p>
               </div>
-              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: '#8ED26B' }} />
+              <button type="button" onClick={closeForm} aria-label="Close" className="w-9 h-9 flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition"><X size={18} /></button>
             </div>
 
             {successMsg && (
@@ -384,7 +420,7 @@ Please keep these credentials safe.
               <div className="mb-4 px-4 py-3 bg-red-50 border border-red-100 rounded-xl text-sm text-red-600">{errorMsg}</div>
             )}
 
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-500 mb-1.5">Full Name</label>
                 <input className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:border-[#8ED26B] transition text-gray-900 placeholder-gray-400" placeholder="Enter full name" value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })} />
@@ -395,7 +431,7 @@ Please keep these credentials safe.
               </div>
               
               {/* Split Address Input Fields */}
-              <div>
+              <div className="md:col-span-2">
                 <label className="block text-xs font-semibold text-gray-500 mb-1.5">Company Address</label>
                 <textarea rows={2} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:border-[#8ED26B] transition text-gray-900 placeholder-gray-400 resize-none" placeholder="Street, Building, Area details..." value={formData.company_address} onChange={e => setFormData({ ...formData, company_address: e.target.value })} />
               </div>
@@ -431,35 +467,102 @@ Please keep these credentials safe.
                 </div>
               </div>
 
-              {/* Service Type Checkboxes */}
-              <div className="pt-2 pb-1 border-t border-gray-100 mt-2">
-                <label className="block text-xs font-semibold text-gray-500 mb-2">Assign Service Type(s)</label>
-                <div className="flex flex-col gap-2 max-h-44 overflow-y-auto pr-1">
-                  {SERVICES.map((service) => (
-                    <label key={service} className="flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer hover:text-gray-900 transition">
-                      <input
-                        type="checkbox"
-                        value={service}
-                        checked={(formData.service_type || []).includes(service)}
-                        onChange={() => handleServiceCheckboxChange(service)}
-                        className="w-3.5 h-3.5 accent-[#8ED26B] rounded cursor-pointer"
-                      />
-                      {service}
-                    </label>
+              {/* Client Category + Service Types */}
+              <div className="md:col-span-2 pt-4 border-t border-gray-100">
+                <label className="block text-xs font-semibold text-gray-500 mb-2">
+                  Client Category <span className="text-red-400">*</span>
+                  <span className="ml-1 font-normal text-gray-400">(select one or both)</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    { key: 'furniture', label: 'Furniture', desc: 'Delivery, installation & furniture services', icon: Sofa, on: furnitureOn, toggle: toggleFurniture },
+                    { key: 'modular', label: MODULAR_CATEGORY, desc: 'Modular interior installation projects', icon: Layers, on: modularOn, toggle: toggleModular },
+                  ].map(({ key, label, desc, icon: Icon, on, toggle }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={toggle}
+                      aria-pressed={on}
+                      className={`flex items-center gap-3 p-3.5 rounded-xl border text-left transition ${on ? 'border-[#8ED26B] bg-[#8ED26B]/10 ring-1 ring-[#8ED26B]' : 'border-gray-200 bg-white hover:bg-gray-50'}`}
+                    >
+                      <span className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${on ? 'bg-[#8ED26B] text-white' : 'bg-gray-100 text-gray-500'}`}>
+                        <Icon size={18} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-gray-900">{label}</span>
+                        <span className="block text-[11px] text-gray-500 truncate">{desc}</span>
+                      </span>
+                      <span className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 ${on ? 'border-[#8ED26B] bg-[#8ED26B] text-white' : 'border-gray-300 bg-white'}`}>
+                        {on && <Check size={12} strokeWidth={3} />}
+                      </span>
+                    </button>
                   ))}
+                </div>
+
+                <div className={`mt-4 rounded-xl p-3.5 border transition ${furnitureOn ? 'border-[#8ED26B]/40 bg-[#8ED26B]/5' : 'border-dashed border-gray-200 bg-gray-50/60'}`}>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 mb-1.5">
+                    <Sofa size={13} className="text-[#4E9A2E]" />
+                    Assign Service Type(s) {furnitureOn && <span className="text-red-400">*</span>}
+                    <span className="ml-1 font-normal text-gray-400">
+                      {furnitureOn ? '— the client can only create orders for these' : '— picking a service turns on the Furniture category'}
+                    </span>
+                  </label>
+                  <div className="flex items-center justify-end mb-2 -mt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = furnitureServices.length === SERVICES.length ? [] : [...SERVICES];
+                        setFurnitureServices(next);
+                        if (next.length > 0) setFurnitureOn(true);
+                      }}
+                      className="text-[11px] font-semibold text-[#4E9A2E] hover:underline"
+                    >
+                      {furnitureServices.length === SERVICES.length ? 'Clear all' : 'Select all'}
+                    </button>
+                  </div>
+                  <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 ${furnitureOn && furnitureServices.length === 0 && errorMsg ? 'p-1.5 rounded-xl ring-2 ring-red-100' : ''}`}>
+                    {SERVICES.map(service => {
+                      const selected = furnitureServices.includes(service);
+                      return (
+                        <button
+                          key={service}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={selected}
+                          onClick={() => {
+                            const next = selected
+                              ? furnitureServices.filter(x => x !== service)
+                              : SERVICES.filter(x => x === service || furnitureServices.includes(x));
+                            setFurnitureServices(next);
+                            if (next.length > 0) setFurnitureOn(true);
+                          }}
+                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-left text-xs font-medium transition ${selected ? 'border-[#8ED26B] bg-white text-gray-900 font-semibold shadow-sm ring-1 ring-[#8ED26B]' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50'}`}
+                        >
+                          <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition ${selected ? 'border-[#8ED26B] bg-[#8ED26B] text-white' : 'border-gray-300 bg-white'}`}>
+                            {selected && <Check size={11} strokeWidth={3} />}
+                          </span>
+                          {service}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-2">
+                    {furnitureServices.length === 0 ? 'No service types selected' : `${furnitureServices.length} of ${SERVICES.length} selected`}
+                  </p>
                 </div>
               </div>
 
-              <button onClick={handleSave} disabled={saving} className="w-full py-3 rounded-xl text-white text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2 mt-4" style={{ backgroundColor: '#8ED26B' }} onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#76c55d')} onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#8ED26B')}>
+              <button onClick={handleSave} disabled={saving} className="md:col-span-2 w-full py-3 rounded-xl text-white text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2 mt-4" style={{ backgroundColor: '#8ED26B' }} onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#76c55d')} onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#8ED26B')}>
                 {saving ? 'Saving...' : editingClient ? 'Update Client' : <><Plus size={16} /> Create Client</>}
               </button>
               {editingClient && (
-                <button onClick={resetForm} className="w-full py-2.5 rounded-xl text-sm font-medium text-gray-500 hover:bg-gray-100 transition">Cancel Edit</button>
+                <button onClick={closeForm} className="md:col-span-2 w-full py-2.5 rounded-xl text-sm font-medium text-gray-500 hover:bg-gray-100 transition">Cancel Edit</button>
               )}
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* Share Modal */}
       {shareClient && (

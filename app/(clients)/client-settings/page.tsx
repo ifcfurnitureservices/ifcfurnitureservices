@@ -4,10 +4,11 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/app/utils/supabase/client';
 import { 
-  ArrowLeft, Lock, Save, Loader2, Eye, EyeOff, 
+  Lock, Save, Loader2, Eye, EyeOff, 
   CheckCircle, AlertCircle, User as UserIcon, Shield, Building2,
   Mail, KeyRound, ArrowRight
 } from 'lucide-react';
+import ClientPageHeader from '@/app/components/client/ClientPageHeader';
 
 type PasswordFlow = 'standard' | 'forgot-email' | 'forgot-otp' | 'forgot-reset' | 'success';
 
@@ -252,7 +253,7 @@ export default function ClientSettingsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-4rem)] bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading settings...
       </div>
@@ -260,27 +261,15 @@ export default function ClientSettingsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-16">
+    <div className="min-h-[calc(100vh-4rem)] bg-gray-50 pb-16">
       {/* EXPANDED to w-full and max-w-[1600px] to eliminate side gaps */}
       <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-10">
         
         {/* ── Header ── */}
-        <div className="mb-8 flex items-center gap-4">
-          <button
-            onClick={() => router.back()}
-            title="Go back"
-            className="w-10 h-10 flex items-center justify-center rounded-xl text-white shadow-sm transition-colors shrink-0"
-            style={{ backgroundColor: '#8ED26B' }}
-            onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#76c55d')}
-            onMouseLeave={e => (e.currentTarget.style.backgroundColor = '#8ED26B')}
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Account Settings</h1>
-            <p className="text-sm text-gray-500 mt-1">Manage your profile and security preferences</p>
-          </div>
-        </div>
+        <ClientPageHeader
+          title="Account Settings"
+          subtitle="Manage your profile and security preferences"
+        />
 
         {/* ── Alerts ── */}
         {successMsg && (

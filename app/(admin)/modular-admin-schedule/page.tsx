@@ -9,6 +9,7 @@ import {
   RotateCcw, UserPlus, CheckSquare, CalendarDays, User, FileText, ClipboardList,
   XCircle, AlertTriangle, PenLine, HelpCircle, Filter, ChevronDown, Download,
 } from 'lucide-react';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 type StatusFilter = 'all' | 'submitted' | 'assigned' | 'rejected' | 'in_progress' | 'awaiting_countertop' | 'countertop_completed' | 'completed' | 'snag_reopened' | 'cancelled';
 
@@ -387,19 +388,16 @@ function ModularAdminScheduleContent() {
   if (!authChecked) return <Loader2 className="animate-spin mx-auto mt-20 text-[#8ED26B]" size={40} />;
 
   return (
-    <div className="min-h-screen bg-gray-50 pb-16">
+    <div className="pb-16">
       
       {/* Click-away backdrop for dropdowns */}
       {(isStatusOpen || isDateOpen) && (
         <div className="fixed inset-0 z-30" onClick={() => { setIsStatusOpen(false); setIsDateOpen(false); }} />
       )}
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+      <div className="max-w-6xl mx-auto">
 
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold text-gray-900">Modular Interior Installation — Schedule</h1>
-          <p className="text-sm text-gray-500 mt-1">Review projects, schedule teams, and manage timelines</p>
-        </div>
+        <PageHeader title="Modular Interior Installation" subtitle="Review projects, schedule teams, and manage timelines" eyebrow="Modular · Schedule" />
 
         {successMsg && (
           <div className="mb-5 flex items-center gap-3 px-4 py-3 bg-green-50 border border-green-200 rounded-xl text-sm text-green-700 font-medium">
@@ -998,7 +996,7 @@ function ModularAdminScheduleContent() {
 export default function ModularAdminSchedulePage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
+      <div className="min-h-[calc(100vh-8rem)] bg-gray-50 flex flex-col items-center justify-center text-gray-500 font-medium">
         <div className="w-10 h-10 border-4 border-gray-200 border-t-[#8ED26B] rounded-full animate-spin mb-3" />
         Loading module...
       </div>

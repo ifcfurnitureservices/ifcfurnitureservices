@@ -7,6 +7,8 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, 
   LineChart, Line, CartesianGrid 
 } from 'recharts';
+import PageHeader from '@/app/components/portal/PageHeader';
+import OrderTypeTabs from '@/app/components/portal/OrderTypeTabs';
 
 export default function DashboardPage() {
   const supabase = createClient();
@@ -187,43 +189,15 @@ export default function DashboardPage() {
   );
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
+    <div>
       
-      {/* ── TOGGLE SWITCH ── */}
-      <div className="flex justify-center md:justify-start mb-8">
-        <div className="flex bg-gray-200/60 p-1.5 rounded-xl shadow-inner border border-gray-200">
-          <button
-            onClick={() => setActiveTab('normal')}
-            className={`flex items-center gap-2 px-6 py-2.5 text-sm font-bold rounded-lg transition-all ${
-              activeTab === 'normal' 
-                ? 'bg-white text-[#8ED26B] shadow-sm ring-1 ring-gray-900/5' 
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Box size={16} /> Normal Orders
-          </button>
-          <button
-            onClick={() => setActiveTab('modular')}
-            className={`flex items-center gap-2 px-6 py-2.5 text-sm font-bold rounded-lg transition-all ${
-              activeTab === 'modular' 
-                ? 'bg-emerald-500 text-white shadow-sm ring-1 ring-gray-900/5' 
-                : 'text-gray-500 hover:text-gray-700'
-            }`}
-          >
-            <Layers size={16} /> Modular Orders
-          </button>
-        </div>
-      </div>
-
       {/* HEADER & FILTERS */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">
-            {activeTab === 'normal' ? 'Normal Orders Dashboard' : 'Modular Orders Dashboard'}
-          </h1>
-          <p className="text-sm text-gray-400 mt-1">Real-time metrics and order analytics</p>
-        </div>
-
+      <PageHeader
+        title={activeTab === 'normal' ? 'Normal Orders Dashboard' : 'Modular Orders Dashboard'}
+        subtitle="Real-time metrics and order analytics"
+        actions={
+          <>
+            <OrderTypeTabs value={activeTab} onChange={setActiveTab} />
         <div className="flex flex-wrap items-center gap-3 bg-white p-2 rounded-2xl border border-gray-200 shadow-sm">
           <div className="flex items-center gap-2 px-3">
             <Filter size={16} className="text-gray-400" />
@@ -266,7 +240,9 @@ export default function DashboardPage() {
             </button>
           )}
         </div>
-      </div>
+          </>
+        }
+      />
 
       {loading ? (
         <div className="flex items-center justify-center h-64 text-gray-400">

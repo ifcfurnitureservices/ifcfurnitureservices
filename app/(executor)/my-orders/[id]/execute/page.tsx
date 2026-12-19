@@ -1047,20 +1047,20 @@ const confirmEndSelfieAndSubmit = async () => {
 
   /* ─── Gate Renders ──────────────────────────────────────────────────────── */
   if (loading) return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
       <Loader2 size={40} className="animate-spin text-[#8ED26B]" />
       <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Loading Job...</p>
     </div>
   );
   if (notFound || !order) return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
       <Package size={56} className="text-gray-200 mb-4" />
       <h2 className="text-lg font-bold text-gray-700 mb-2">Job Not Found</h2>
       <Link href="/my-orders" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white shadow-sm mt-4" style={{ backgroundColor: '#8ED26B' }}><ArrowLeft size={16} /> Back to Dashboard</Link>
     </div>
   );
   if (order.executive_response !== 'accepted') return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
       <Lock size={48} className="text-gray-300 mb-4" />
       <h2 className="text-lg font-bold text-gray-700 mb-2">Accept This Job First</h2>
       <p className="text-sm text-gray-400 mb-6 max-w-sm">Accept this job from the Job Detail page before execution.</p>
@@ -1094,7 +1094,7 @@ const confirmEndSelfieAndSubmit = async () => {
   /* ─── RENDER ────────────────────────────────────────────────────────────── */
   /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
   return (
-    <div className="min-h-screen bg-[#f8fafc] font-sans text-gray-800">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] font-sans text-gray-800">
       <style>{`
         @keyframes slideInR { from { transform: translateX(120%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
         @keyframes fadeInUp { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
@@ -1119,7 +1119,7 @@ const confirmEndSelfieAndSubmit = async () => {
       </div>
 
 {/* ── Header ── */}
-      <header className="sticky top-16 lg:top-20 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
+      <header className="sticky top-16 z-20 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 lg:h-20 flex items-center gap-4">
           <button onClick={() => router.push('/my-orders')} className="p-2.5 rounded-xl bg-gray-50 border border-gray-200/60 hover:bg-gray-100 transition-all text-gray-600 shrink-0"><ArrowLeft size={18} /></button>
           <div className="min-w-0 flex-1">
@@ -1289,7 +1289,7 @@ const confirmEndSelfieAndSubmit = async () => {
 
             {/* ── Left Sidebar ── */}
             <aside className="w-full lg:w-[320px] xl:w-[360px] lg:shrink-0">
-              <div className="lg:sticky lg:top-24 space-y-4">
+              <div className="lg:sticky lg:top-40 space-y-4">
 
                 <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm">
                   <h2 className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-4">Progress</h2>
@@ -1571,7 +1571,7 @@ const confirmEndSelfieAndSubmit = async () => {
       {/* ═══════════════ MOBILE STICKY ACTION BAR ═══════════════ */}
       {phase !== 'completed' && (
         <div
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-xl border-t border-gray-200 px-4 pt-3 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
+          className="lg:hidden fixed bottom-0 inset-x-0 md:left-64 z-30 bg-white/95 backdrop-blur-xl border-t border-gray-200 px-4 pt-3 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
           style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}
         >
 

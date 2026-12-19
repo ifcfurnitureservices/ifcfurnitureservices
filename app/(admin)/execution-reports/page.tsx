@@ -42,6 +42,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
+import PageHeader from '@/app/components/portal/PageHeader';
 
 /* ─── Utilities ────────────────────────────────────────────────────────────── */
 const fmtHuman = (ms: number) => {
@@ -547,7 +548,7 @@ export default function ExecutionReportsPage() {
   /* ── Guards ── */
   if (unauthorized) {
     return (
-      <div className="min-h-screen w-full bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6 overflow-hidden">
+      <div className="min-h-[calc(100vh-8rem)] w-full bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6 overflow-hidden">
         <ShieldCheck size={56} className="text-gray-300 mb-4" />
         <h2 className="text-xl font-bold text-gray-800 mb-2">Admin Access Required</h2>
         <p className="text-sm text-gray-500 mb-6">You must be logged in as an administrator to view this page.</p>
@@ -558,7 +559,7 @@ export default function ExecutionReportsPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen w-full bg-[#f8fafc] flex flex-col items-center justify-center overflow-hidden">
+      <div className="min-h-[calc(100vh-8rem)] w-full bg-[#f8fafc] flex flex-col items-center justify-center overflow-hidden">
         <Loader2 size={40} className="animate-spin text-[#8ED26B] mb-4" />
         <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Generating Reports...</p>
       </div>
@@ -581,7 +582,7 @@ export default function ExecutionReportsPage() {
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#f8fafc] font-sans text-gray-800 pb-16 overflow-x-hidden">
+    <div className="min-h-[calc(100vh-8rem)] w-full bg-[#f8fafc] font-sans text-gray-800 pb-16 overflow-x-hidden">
       {/* Lightbox */}
       {imgModal.open && (
         <div className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 transition-all" onClick={() => setImgModal({ open: false, src: '', label: '' })}>
@@ -673,12 +674,11 @@ export default function ExecutionReportsPage() {
         </div>
       )}
 
-      <div className="mb-4 px-4 sm:px-6 lg:px-8 max-w-[96rem] mx-auto pt-8">
-        <h1 className="text-2xl font-bold text-gray-900">Execution Reports</h1>
-        <p className="text-sm text-gray-500 mt-1">System Overview & Analytics</p>
+      <div className="max-w-[96rem] mx-auto">
+        <PageHeader title="Transaction Details" subtitle="Execution reports — system overview & analytics" />
       </div>
 
-       <main className="max-w-[96rem] mx-auto px-4 sm:px-6 lg:px-8 pb-8 space-y-6 min-w-0">
+       <main className="max-w-[96rem] mx-auto pb-8 space-y-6 min-w-0">
         {/* Dashboard Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           {statCards.map((stat) => {

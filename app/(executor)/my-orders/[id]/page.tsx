@@ -252,7 +252,7 @@ export default function JobDetailPage() {
   // ── Loading State ──
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
         <Loader2 size={40} className="animate-spin text-[#8ED26B]" />
         <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Loading Job...</p>
       </div>
@@ -262,7 +262,7 @@ export default function JobDetailPage() {
   // ── Not Found State ──
   if (notFound || !order) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center text-center px-6">
         <Package size={56} className="text-gray-200 mb-4" />
         <h2 className="text-lg font-bold text-gray-700 mb-2">Job Not Found</h2>
         <p className="text-sm text-gray-400 mb-6 max-w-sm">
@@ -287,7 +287,7 @@ export default function JobDetailPage() {
   // full detail page (with Accept/Reject etc.) for an already-accepted job.
   if (isAccepted && !isCompleted) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
+      <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col items-center justify-center space-y-4">
         <Loader2 size={40} className="animate-spin text-[#8ED26B]" />
         <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Opening Job Execution...</p>
       </div>
@@ -303,7 +303,7 @@ export default function JobDetailPage() {
   const isPending = !isAccepted && !isRejected;
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] flex flex-col font-sans text-gray-800">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#f8fafc] flex flex-col font-sans text-gray-800">
       <style>{`
         @keyframes routePulse {
           0%, 100% { transform: scale(1); opacity: 0.6; }
@@ -325,7 +325,7 @@ export default function JobDetailPage() {
       `}</style>
 
       {/* ================================= HEADER ================================= */}
-      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
+      <header className="sticky top-16 z-20 bg-white/80 backdrop-blur-xl border-b border-gray-100/80 shadow-sm">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 h-16 sm:h-20 flex items-center gap-3 sm:gap-4">
           <button
             onClick={() => router.push('/my-orders')}
@@ -555,7 +555,7 @@ export default function JobDetailPage() {
 
         {/* Pending — Show Accept + Reject */}
         {isPending && !isCompleted && (
-          <section className="fixed sm:sticky bottom-0 sm:bottom-4 left-0 right-0 mt-auto bg-white/95 backdrop-blur-xl border-t sm:border border-gray-200 sm:rounded-2xl p-3 sm:p-4 shadow-lg grid grid-cols-2 gap-2.5 sm:gap-3 max-w-3xl sm:mx-auto w-full z-10">
+          <section className="fixed sm:sticky bottom-0 sm:bottom-4 left-0 md:left-auto right-0 mt-auto bg-white/95 backdrop-blur-xl border-t sm:border border-gray-200 sm:rounded-2xl p-3 sm:p-4 shadow-lg grid grid-cols-2 gap-2.5 sm:gap-3 max-w-3xl sm:mx-auto w-full z-10">
             <button
               onClick={openSelfieModal}
               disabled={submitting}
@@ -577,7 +577,7 @@ export default function JobDetailPage() {
 
         {/* Completed — Show "View Details" */}
         {isCompleted && (
-          <section className="fixed sm:sticky bottom-0 sm:bottom-4 left-0 right-0 mt-auto bg-white/95 backdrop-blur-xl border-t sm:border border-gray-200 sm:rounded-2xl p-3 sm:p-4 shadow-lg max-w-3xl sm:mx-auto w-full z-10">
+          <section className="fixed sm:sticky bottom-0 sm:bottom-4 left-0 md:left-auto right-0 mt-auto bg-white/95 backdrop-blur-xl border-t sm:border border-gray-200 sm:rounded-2xl p-3 sm:p-4 shadow-lg max-w-3xl sm:mx-auto w-full z-10">
             <Link
               href={`/my-orders/${orderId}/execute`}
               className="flex items-center justify-center gap-2.5 px-5 py-3.5 sm:py-4 rounded-xl text-sm sm:text-base font-black text-white shadow-lg transition-all hover:shadow-xl sm:hover:scale-[1.02] active:scale-[0.98]"
