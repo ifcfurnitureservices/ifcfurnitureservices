@@ -179,15 +179,15 @@ export default function DashboardPage() {
   const KPICard = ({ title, value, icon: Icon, color, bgColor, onClick }: any) => (
     <div 
       onClick={onClick}
-      className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm flex items-center gap-4 transition-all hover:shadow-md hover:-translate-y-0.5 cursor-pointer hover:ring-2 hover:ring-opacity-50"
+      className="bg-white rounded-2xl p-3.5 sm:p-6 border border-gray-100 shadow-sm flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-4 transition-all hover:shadow-md hover:-translate-y-0.5 cursor-pointer hover:ring-2 hover:ring-opacity-50 min-w-0"
       style={{ '--tw-ring-color': color } as React.CSSProperties}
     >
-      <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${bgColor}`}>
-        <Icon size={24} style={{ color }} />
+      <div className={`w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl flex items-center justify-center ${bgColor}`}>
+        <Icon size={20} style={{ color }} />
       </div>
-      <div>
-        <p className="text-3xl font-bold text-gray-900">{value}</p>
-        <p className="text-sm text-gray-500 font-medium">{title}</p>
+      <div className="min-w-0">
+        <p className="text-2xl sm:text-3xl font-bold leading-none sm:leading-normal text-gray-900 tabular-nums">{value}</p>
+        <p className="mt-1 sm:mt-0 text-xs sm:text-sm text-gray-500 font-medium leading-tight">{title}</p>
       </div>
     </div>
   );
@@ -255,7 +255,7 @@ export default function DashboardPage() {
       ) : (
         <>
           {/* KPI METRICS GRID */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
             <KPICard 
               title="Total Orders" 
               value={totalOrders} 
