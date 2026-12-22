@@ -17,7 +17,8 @@ import {
   Activity,
   CalendarCheck,
   Zap,
-  PieChart
+  PieChart,
+  ChevronRight
 } from 'lucide-react';
 import { effectiveOrderStatus } from '@/app/utils/rejection';
 import PageHeader from '@/app/components/portal/PageHeader';
@@ -208,46 +209,32 @@ export default function ExecutorOrdersPage() {
           <p className="text-xs sm:text-sm font-bold text-gray-400 uppercase tracking-widest">Compiling Database...</p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-6 mb-8 sm:mb-12">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4 mb-8 sm:mb-10">
           {[
-            { id: 'all', label: 'All Jobs', count: stats.all, icon: ListTodo, color: 'text-gray-700', activeBg: 'bg-gray-900', activeText: 'text-white' },
-            { id: 'pending', label: 'Pending Jobs', count: stats.pending, icon: Clock, color: 'text-blue-700', activeBg: 'bg-blue-600', activeText: 'text-white' },
-            { id: 'today_completed', label: 'Today Completed', count: stats.today_completed, icon: CalendarCheck, color: 'text-emerald-700', activeBg: 'bg-emerald-500', activeText: 'text-white' },
-            { id: 'completed', label: 'Total Completed', count: stats.completed, icon: CheckCircle2, color: 'text-green-700', activeBg: 'bg-[#8ED26B]', activeText: 'text-white' },
-            { id: 'failed', label: 'Failed Jobs', count: stats.failed, icon: AlertCircle, color: 'text-red-700', activeBg: 'bg-red-500', activeText: 'text-white' }
-          ].map((tab) => {
-            const isActive = activeTab === tab.id;
-            const Icon = tab.icon;
+            { id: 'all', label: 'All Jobs', count: stats.all, icon: ListTodo, tone: 'bg-sky-50 text-sky-600', filter: 'all' },
+            { id: 'pending', label: 'Pending Jobs', count: stats.pending, icon: Clock, tone: 'bg-amber-50 text-amber-600', filter: 'pending' },
+            { id: 'today_completed', label: 'Today Completed', count: stats.today_completed, icon: CalendarCheck, tone: 'bg-emerald-50 text-emerald-600', filter: 'all' },
+            { id: 'completed', label: 'Total Completed', count: stats.completed, icon: CheckCircle2, tone: 'bg-[#edfae3] text-[#4E9A2E]', filter: 'all' },
+            { id: 'failed', label: 'Failed Jobs', count: stats.failed, icon: AlertCircle, tone: 'bg-red-50 text-red-600', filter: 'failed' },
+          ].map((card) => {
+            const Icon = card.icon;
             return (
               <button
-                key={tab.id}
+                key={card.id}
                 onClick={() => {
-                  setActiveTab(tab.id as any);
-                  router.push(`/my-orders?filter=${tab.id}`);
+                  setActiveTab(card.id as typeof activeTab);
+                  router.push(`/my-orders?filter=${card.filter}`);
                 }}
-                className={`relative overflow-hidden flex flex-col justify-between p-3.5 sm:p-6 aspect-square rounded-2xl sm:rounded-3xl border transition-all duration-300 text-left group cursor-pointer ${
-                  isActive
-                    ? `${tab.activeBg} border-transparent shadow-xl scale-[1.03]`
-                    : 'bg-white border-gray-200 shadow-sm hover:border-gray-300 hover:shadow-md'
-                }`}
+                className="group flex items-center gap-3 sm:gap-4 rounded-2xl border border-gray-200 bg-white p-3.5 sm:p-5 text-left shadow-sm transition-all hover:border-gray-300 hover:shadow-md active:scale-[0.98] last:col-span-2 md:last:col-span-1"
               >
-                <div className={`p-2 sm:p-3 rounded-xl sm:rounded-2xl w-max ${isActive ? 'bg-white/20' : 'bg-gray-100 group-hover:bg-gray-200 transition-colors'}`}>
-                  <Icon size={18} className={`sm:w-6 sm:h-6 ${isActive ? tab.activeText : tab.color}`} />
-                </div>
-
-                <div className="mt-auto relative z-10">
-                  <span className={`text-2xl sm:text-4xl lg:text-5xl font-black block mb-0.5 sm:mb-1 tracking-tight ${isActive ? tab.activeText : 'text-gray-900'}`}>
-                    {tab.count}
-                  </span>
-                  <h4 className={`text-[10px] sm:text-xs lg:text-sm font-bold uppercase tracking-wider leading-tight ${isActive ? 'text-white/90' : 'text-gray-500'}`}>
-                    {tab.label}
-                  </h4>
-                </div>
-
-                {/* Decorative background shape for active state */}
-                {isActive && (
-                  <div className="absolute -right-6 -bottom-6 w-32 h-32 bg-white opacity-10 rounded-full blur-2xl pointer-events-none" />
-                )}
+                <span className={`flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-xl ${card.tone}`}>
+                  <Icon size={20} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-2xl sm:text-3xl font-black leading-none tabular-nums text-gray-900">{card.count}</span>
+                  <span className="mt-1 block text-[11px] sm:text-xs font-bold text-gray-500 leading-tight">{card.label}</span>
+                </span>
+                <ChevronRight size={16} className="hidden sm:block shrink-0 text-gray-300 transition-transform group-hover:translate-x-0.5 group-hover:text-gray-500" />
               </button>
             );
           })}

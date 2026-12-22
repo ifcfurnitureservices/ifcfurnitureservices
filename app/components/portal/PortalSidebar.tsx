@@ -43,8 +43,8 @@ export default function PortalSidebar({ isOpen, onClose }: { isOpen: boolean; on
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex h-screen w-64 flex-col border-r border-gray-200/80 bg-white transition-transform duration-300 ease-in-out ${
-          isOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full md:translate-x-0'
+        className={`fixed inset-y-0 right-0 z-50 flex h-screen w-72 max-w-[85vw] flex-col border-l border-gray-200/80 bg-white transition-transform duration-300 ease-in-out md:left-0 md:right-auto md:w-64 md:max-w-none md:border-l-0 md:border-r ${
+          isOpen ? 'translate-x-0 shadow-2xl' : 'translate-x-full md:translate-x-0'
         }`}
       >
         {/* Logo — same height as the top bar */}

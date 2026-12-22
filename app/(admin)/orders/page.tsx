@@ -775,26 +775,33 @@ export default function OrderIntakePage() {
 
           {/* Tab bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-200 p-4 gap-4">
-            <div className="flex items-center gap-2 px-1">
+            <div className="flex items-center gap-2 px-1 shrink-0">
               <List size={16} className="text-[#8ED26B]" />
               <h2 className="text-sm font-bold text-gray-900">All Orders</h2>
               <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#8ED26B] text-white">{filtered.length}</span>
             </div>
 
-            {/* Status filter chips */}
-            <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl border border-gray-200 flex-wrap">
-              {STATUS_FILTERS.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  onClick={() => setStatusFilter(id)}
-                  className={`flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap
-                    ${statusFilter === id
-                      ? 'bg-white text-gray-900 shadow-sm border border-gray-200'
-                      : 'text-gray-500 hover:text-gray-800'}`}
-                >
-                  <Icon size={13} /> <span className="hidden sm:inline">{label}</span>
-                </button>
-              ))}
+            {/* Status filter chips — one line, scrolls sideways when it doesn't fit */}
+            <div className="min-w-0 max-w-full overflow-x-auto overscroll-x-contain rounded-xl [scrollbar-width:thin]">
+              <div role="tablist" className="inline-flex flex-nowrap items-center gap-1 bg-gray-100 p-1 rounded-xl border border-gray-200">
+                {STATUS_FILTERS.map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    role="tab"
+                    aria-selected={statusFilter === id}
+                    onClick={(e) => {
+                      setStatusFilter(id);
+                      e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                    }}
+                    className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap border
+                      ${statusFilter === id
+                        ? 'bg-white text-gray-900 shadow-sm border-gray-200'
+                        : 'text-gray-500 hover:text-gray-800 border-transparent'}`}
+                  >
+                    <Icon size={13} /> {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 

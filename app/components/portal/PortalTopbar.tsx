@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { Menu, ChevronRight, ChevronDown, CalendarDays, Settings, LogOut, Plus } from 'lucide-react';
 import { usePortal, findNavItem, readPortalUser } from './PortalContext';
@@ -46,23 +47,21 @@ export default function PortalTopbar({ onMenuClick }: { onMenuClick: () => void 
   };
 
   const quick = config.quickAction;
+  const homePath = config.navGroups[0]?.items[0]?.path || '/';
 
   return (
     <div className="sticky top-0 z-30 h-16 border-b border-gray-200/80 bg-white/85 backdrop-blur-md">
       <div className="flex h-full items-center justify-between gap-3 px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <button
-            onClick={onMenuClick}
-            aria-label="Open menu"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:bg-gray-50 md:hidden"
-          >
-            <Menu size={18} />
-          </button>
-          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
-            <span className="hidden text-gray-400 sm:inline">{config.name}</span>
+          {/* Mobile: logo on the left */}
+          <Link href={homePath} aria-label={`${config.name} home`} className="relative block h-9 w-32 shrink-0 md:hidden">
+            <Image src="/logo.jpeg" alt="INSTAFITCORE" fill sizes="128px" className="object-contain object-left" priority />
+          </Link>
+          <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1.5 text-sm md:flex">
+            <span className="text-gray-400">{config.name}</span>
             {nav && (
               <>
-                <ChevronRight size={14} className="hidden shrink-0 text-gray-300 sm:inline" />
+                <ChevronRight size={14} className="shrink-0 text-gray-300" />
                 <span className="hidden text-gray-400 lg:inline">{nav.section}</span>
                 <ChevronRight size={14} className="hidden shrink-0 text-gray-300 lg:inline" />
                 <span className="truncate font-semibold text-gray-900">{nav.name}</span>
@@ -128,6 +127,15 @@ export default function PortalTopbar({ onMenuClick }: { onMenuClick: () => void 
               </div>
             )}
           </div>
+
+          {/* Mobile: menu on the right */}
+          <button
+            onClick={onMenuClick}
+            aria-label="Open menu"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-700 transition hover:bg-gray-50 active:scale-95 md:hidden"
+          >
+            <Menu size={20} />
+          </button>
         </div>
       </div>
     </div>
