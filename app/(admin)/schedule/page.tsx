@@ -23,6 +23,34 @@ Eye,
 } from 'lucide-react';
 import PageHeader from '@/app/components/portal/PageHeader';
 
+// ── Time slots for scheduling ──
+// The slot's start time (HH:MM) is saved in orders.scheduled_time, so existing screens keep working.
+const TIME_SLOTS = [
+  { start: '09:00', end: '11:00', period: 'Morning' },
+  { start: '11:00', end: '13:00', period: 'Morning' },
+  { start: '13:00', end: '15:00', period: 'Afternoon' },
+  { start: '15:00', end: '17:00', period: 'Afternoon' },
+  { start: '17:00', end: '19:00', period: 'Evening' },
+  { start: '19:00', end: '21:00', period: 'Evening' },
+];
+
+const to12h = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const hr = h % 12 || 12;
+  return `${hr}:${String(m).padStart(2, '0')} ${suffix}`;
+};
+
+const timeKey = (t?: string | null) => (t ? String(t).slice(0, 5) : '');
+
+/** "09:00" / "09:00:00" -> "9:00 AM – 11:00 AM" when it is a slot, otherwise "9:30 AM". */
+const formatSlot = (t?: string | null) => {
+  const key = timeKey(t);
+  if (!key) return '—';
+  const slot = TIME_SLOTS.find(s => s.start === key);
+  return slot ? `${to12h(slot.start)} – ${to12h(slot.end)}` : to12h(key);
+};
+
 export default function OrdersSchedulePage() {
 const supabase = createClient();
 
@@ -136,7 +164,7 @@ if (!order.scheduled_date) {
 errors.scheduled_date = 'Please pick a schedule date';
 }
 if (!order.scheduled_time) {
-errors.scheduled_time = 'Please pick a schedule time';
+errors.scheduled_time = 'Please pick a time slot';
 }
 
 return errors;
@@ -434,7 +462,7 @@ isScheduled
 {order.scheduled_date ? (
 <div>
 <p className="font-medium text-gray-900">{order.scheduled_date}</p>
-<p className="text-xs text-gray-500">{order.scheduled_time || '—'}</p>
+<p className="text-xs text-gray-500">{formatSlot(order.scheduled_time)}</p>
 </div>
 ) : (
 <span className="text-gray-400">—</span>
@@ -512,16 +540,16 @@ className="p-2 rounded-lg hover:bg-gray-100 text-gray-400"
 </button>
 </div>
 
-<div className="p-6 space-y-5">
+<div className="p-6 space-y-5 text-gray-800">
 <div>
-<p className="text-xs font-semibold text-gray-400 uppercase mb-2">Customer Details</p>
-<div className="space-y-2 text-sm">
+<p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Customer Details</p>
+<div className="space-y-2.5 text-sm font-medium text-gray-800">
 <div className="flex items-center gap-2">
 <User size={15} className="text-gray-400" />
 <span>{viewOrder.customer_name}</span>
 </div>
-<div className="flex items-center gap-2">
-<Package size={15} className="text-gray-400" />
+<div className="flex items-start gap-2">
+<Package size={15} className="text-gray-400 mt-0.5 shrink-0" />
 <span>{viewOrder.product_name} {viewOrder.type_of_service ? `• ${viewOrder.type_of_service}` : ''}</span>
 </div>
 <div className="flex items-center gap-2">
@@ -538,28 +566,28 @@ className="p-2 rounded-lg hover:bg-gray-100 text-gray-400"
 </div>
 
 <div>
-<p className="text-xs font-semibold text-gray-400 uppercase mb-2">Schedule</p>
+<p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Schedule</p>
 {viewOrder.scheduled_date ? (
-<div className="space-y-2 text-sm">
+<div className="space-y-2.5 text-sm font-medium text-gray-800">
 <div className="flex items-center gap-2">
 <Calendar size={15} className="text-gray-400" />
 <span>{viewOrder.scheduled_date}</span>
 </div>
 <div className="flex items-center gap-2">
 <Clock3 size={15} className="text-gray-400" />
-<span>{viewOrder.scheduled_time || '—'}</span>
+<span>{formatSlot(viewOrder.scheduled_time)}</span>
 </div>
 </div>
 ) : (
-<p className="text-sm text-gray-400">Not scheduled yet</p>
+<p className="text-sm text-gray-500">Not scheduled yet</p>
 )}
 </div>
 
 <div>
-<p className="text-xs font-semibold text-gray-400 uppercase mb-2">Assigned Executor</p>
+<p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Assigned Executor</p>
 {(() => {
 const ex = executors.find(e => e.id === viewOrder.assigned_executor_id);
-if (!ex) return <p className="text-sm text-gray-400">Unassigned</p>;
+if (!ex) return <p className="text-sm text-gray-500">Unassigned</p>;
 return (
 <div className="bg-[#8ED26B]/10 border border-[#8ED26B]/20 rounded-xl p-4 space-y-2">
 <p className="text-sm font-bold text-[#4B7C35]">{ex.full_name}</p>
@@ -719,8 +747,8 @@ return (
 })()}
 </div>
 
-{/* Date & Time */}
-<div className="grid grid-cols-2 gap-4">
+{/* Date & Time slot */}
+<div className="space-y-4">
 <div>
 <label className="block text-xs font-semibold text-gray-500 mb-2">
 Schedule Date <span className="text-red-500">*</span>
@@ -743,27 +771,90 @@ scheduleErrors.scheduled_date
 )}
 </div>
 
-<div>
-<label className="block text-xs font-semibold text-gray-500 mb-2">
-Schedule Time <span className="text-red-500">*</span>
-</label>
-<div className="relative">
-<Clock3 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-<input
-type="time"
-value={scheduleOrder.scheduled_time || ''}
-onChange={e => updateDraft('scheduled_time', e.target.value)}
-className={`w-full pl-10 pr-4 py-3 border rounded-xl text-sm outline-none bg-white text-gray-900 focus:ring-2 ${
-scheduleErrors.scheduled_time
-? 'border-red-300 focus:ring-red-100 focus:border-red-400'
-: 'border-gray-200 focus:ring-[#8ED26B]/20 focus:border-[#8ED26B]'
-}`}
-/>
-</div>
-{scheduleErrors.scheduled_time && (
-<p className="mt-1.5 text-xs font-semibold text-red-500">{scheduleErrors.scheduled_time}</p>
-)}
-</div>
+{(() => {
+  const selected = timeKey(scheduleOrder.scheduled_time);
+  const isCustom = !!selected && !TIME_SLOTS.some(sl => sl.start === selected);
+  // Slots this executor already has on the chosen date (other orders)
+  const booked = new Map<string, string>();
+  if (scheduleOrder.assigned_executor_id && scheduleOrder.scheduled_date) {
+    orders.forEach(o => {
+      if (
+        o.id !== scheduleOrder.id &&
+        o.assigned_executor_id === scheduleOrder.assigned_executor_id &&
+        o.scheduled_date === scheduleOrder.scheduled_date &&
+        o.scheduled_time
+      ) {
+        booked.set(timeKey(o.scheduled_time), o.job_id || o.order_id || o.customer_name || 'another order');
+      }
+    });
+  }
+  const todayIso = new Date().toISOString().split('T')[0];
+  const nowKey = new Date().toTimeString().slice(0, 5);
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-2">
+        <label className="block text-xs font-semibold text-gray-500">
+          Time Slot <span className="text-red-500">*</span>
+        </label>
+        {!scheduleOrder.assigned_executor_id || !scheduleOrder.scheduled_date ? (
+          <span className="text-[11px] text-gray-400">Pick executor &amp; date to see their booked slots</span>
+        ) : (
+          <span className="text-[11px] text-gray-400">{booked.size} of {TIME_SLOTS.length} slots booked</span>
+        )}
+      </div>
+      <div
+        role="radiogroup"
+        aria-label="Time slot"
+        className={`grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-xl ${scheduleErrors.scheduled_time ? 'p-1.5 ring-2 ring-red-100' : ''}`}
+      >
+        {TIME_SLOTS.map(slot => {
+          const active = selected === slot.start;
+          const bookedBy = booked.get(slot.start);
+          const past = scheduleOrder.scheduled_date === todayIso && slot.end <= nowKey;
+          const disabled = !!bookedBy || past;
+          return (
+            <button
+              key={slot.start}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={disabled && !active}
+              title={bookedBy ? `Already booked: ${bookedBy}` : past ? 'This slot has already passed' : undefined}
+              onClick={() => updateDraft('scheduled_time', slot.start)}
+              className={`relative flex flex-col items-start rounded-xl border px-3 py-2.5 text-left transition ${
+                active
+                  ? 'border-[#8ED26B] bg-[#8ED26B]/10 ring-1 ring-[#8ED26B]'
+                  : disabled
+                    ? 'border-gray-100 bg-gray-50 cursor-not-allowed opacity-60'
+                    : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50'
+              }`}
+            >
+              <span className={`text-[10px] font-bold uppercase tracking-wider ${active ? 'text-[#4E9A2E]' : 'text-gray-400'}`}>
+                {bookedBy ? 'Booked' : past ? 'Passed' : slot.period}
+              </span>
+              <span className={`text-sm font-semibold ${active ? 'text-gray-900' : 'text-gray-700'} ${disabled && !active ? 'line-through' : ''}`}>
+                {to12h(slot.start)} – {to12h(slot.end)}
+              </span>
+              {active && (
+                <span className="absolute top-2 right-2 w-4 h-4 rounded-full bg-[#8ED26B] text-white flex items-center justify-center">
+                  <CheckCircle2 size={12} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {isCustom && (
+        <p className="mt-2 text-[11px] text-amber-600">
+          Current time {to12h(selected)} is not a standard slot — pick a slot above to change it.
+        </p>
+      )}
+      {scheduleErrors.scheduled_time && (
+        <p className="mt-1.5 text-xs font-semibold text-red-500">{scheduleErrors.scheduled_time}</p>
+      )}
+    </div>
+  );
+})()}
 </div>
 </div>
 

@@ -11,6 +11,15 @@ import {
   ChevronDown, ChevronUp, Settings, Plus, Trash2, Navigation, Hammer,
   Route, Flag, FileText, Eye, ClipboardList, Phone, User, Info
 } from 'lucide-react';
+import ComplaintDetailsCard from '@/app/components/ComplaintDetailsCard';
+import {
+  COMPLAINT_CATEGORY,
+  COMPLAINT_REASONS,
+  COMPLAINT_MIN_PHOTOS,
+  COMPLAINT_MAX_PHOTOS,
+  isComplaintOrder,
+  isMissingOutcomeColumnError,
+} from '@/app/utils/complaint';
 
 const MIN_PHOTOS = 2;
 const GPS_INTERVAL_MS = 5 * 60 * 1000;
@@ -533,19 +542,21 @@ export default function JobExecutionPage() {
   /* ── Wrap-up step: reveals After Photos + Signature once work is finished ── */
   const [finishingUp, setFinishingUp] = useState(false);
 
+  /* ── Complaint close-out (Product Issue + photos) ── */
+  const [complaintOpen, setComplaintOpen] = useState(false);
+  const [complaintReason, setComplaintReason] = useState('');
+  const [complaintNotes, setComplaintNotes] = useState('');
+  const [complaintPhotos, setComplaintPhotos] = useState<{ id: string; file: File; preview: string }[]>([]);
+  const [complaintError, setComplaintError] = useState('');
+  const complaintCamRef = useRef<HTMLInputElement | null>(null);
+  const complaintGalRef = useRef<HTMLInputElement | null>(null);
+
   /* ── Confirm Preview Modal ── */
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [previewLocName, setPreviewLocName] = useState('');
   const [previewLocLoading, setPreviewLocLoading] = useState(false);
   const [sigPreviewUrl, setSigPreviewUrl] = useState('');
 
-  /* ── End-of-Job Attendance Selfie (mandatory to close out & stop timer) ── */
-const [endSelfieModalOpen, setEndSelfieModalOpen] = useState(false);
-const [endSelfiePreview, setEndSelfiePreview] = useState<string | null>(null);
-const [endSelfieFile, setEndSelfieFile] = useState<File | null>(null);
-const [endSelfieError, setEndSelfieError] = useState('');
-const [uploadingEndSelfie, setUploadingEndSelfie] = useState(false);
-const endSelfieInputRef = useRef<HTMLInputElement | null>(null);
 
   /* ── Location name for completed dashboard ── */
   const [locationName, setLocationName] = useState('');
@@ -894,6 +905,133 @@ const endSelfieInputRef = useRef<HTMLInputElement | null>(null);
   
   const clearSig = () => { const c = canvasRef.current; const ctx = c?.getContext('2d'); if (c && ctx) { ctx.clearRect(0, 0, c.width, c.height); ctx.beginPath(); } setHasSig(false); };
 
+  /* ── Complaint close-out ── */
+  const openComplaint = () => {
+    setComplaintError('');
+    setActionError('');
+    setComplaintOpen(true);
+  };
+
+  const closeComplaint = () => {
+    if (submitting) return;
+    setComplaintOpen(false);
+    setComplaintError('');
+  };
+
+  const addComplaintPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter((f) => f.type.startsWith('image/'));
+    e.target.value = '';
+    if (files.length === 0) return;
+    const room = COMPLAINT_MAX_PHOTOS - complaintPhotos.length;
+    if (room <= 0) { setComplaintError(`You can add up to ${COMPLAINT_MAX_PHOTOS} photos.`); return; }
+    const picked = await Promise.all(
+      files.slice(0, room).map(async (f) => {
+        const file = await compressImage(f);
+        return { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, file, preview: URL.createObjectURL(file) };
+      })
+    );
+    setComplaintPhotos((prev) => [...prev, ...picked]);
+    setComplaintError(files.length > room ? `Only ${COMPLAINT_MAX_PHOTOS} photos allowed — extra photos were skipped.` : '');
+  };
+
+  const removeComplaintPhoto = (id: string) => {
+    setComplaintPhotos((prev) => {
+      const hit = prev.find((p) => p.id === id);
+      if (hit) URL.revokeObjectURL(hit.preview);
+      return prev.filter((p) => p.id !== id);
+    });
+  };
+
+  const submitComplaint = async () => {
+    if (!complaintReason) { setComplaintError('Select the product issue.'); return; }
+    if (complaintPhotos.length < COMPLAINT_MIN_PHOTOS) { setComplaintError('Take at least one photo of the issue.'); return; }
+    if (beforePhotos.some((p) => !p.url)) { setComplaintError('Please wait — before photos are still uploading.'); return; }
+
+    setSubmitting(true);
+    setComplaintError('');
+    try {
+      // 1. Upload complaint photos
+      setUploadStage('Uploading complaint photos...');
+      const urls: string[] = [];
+      for (let i = 0; i < complaintPhotos.length; i++) {
+        const path = `${orderId}/complaint/${Date.now()}-${i}.jpg`;
+        const { error: upErr } = await supabase.storage.from('job-proofs').upload(path, complaintPhotos[i].file, { contentType: 'image/jpeg' });
+        if (upErr) throw new Error(`Photo ${i + 1}: ${upErr.message}`);
+        urls.push(supabase.storage.from('job-proofs').getPublicUrl(path).data.publicUrl);
+      }
+
+      // 2. Close the job execution record (same timers as a normal finish)
+      setUploadStage('Saving job record...');
+      const finishedAt = new Date();
+      const loc = await getLoc();
+      const paused = (phase === 'paused' && pauseStartRef.current) ? totalPausedMs + (Date.now() - pauseStartRef.current.getTime()) : totalPausedMs;
+      const workedMs = workStartRef.current ? finishedAt.getTime() - workStartRef.current.getTime() - paused : null;
+      const notes = complaintNotes.trim();
+      const complaintLine = `[Complaint]: ${COMPLAINT_CATEGORY} — ${complaintReason}${notes ? ` | ${notes}` : ''}`;
+      const combinedNotes = [
+        complaintLine,
+        travelIssueNotes.trim() ? `[Travel Notes]: ${travelIssueNotes.trim()}` : '',
+        execNotes.trim(),
+      ].filter(Boolean).join('\n\n');
+
+      const issuesPayload: { reason: string; note: string; photo_url: string | null }[] = [
+        { reason: `Complaint — ${complaintReason}`, note: notes, photo_url: urls[0] ?? null },
+      ];
+      for (let i = 0; i < reportedIssues.length; i++) {
+        const it = reportedIssues[i];
+        let photoUrl: string | null = null;
+        if (it.photo) {
+          const ext = it.photo.file.name.split('.').pop() || 'jpg';
+          const path = `${orderId}/issue-${Date.now()}-${i}.${ext}`;
+          const { error: e } = await supabase.storage.from('job-proofs').upload(path, it.photo.file);
+          if (!e) photoUrl = supabase.storage.from('job-proofs').getPublicUrl(path).data.publicUrl;
+        }
+        issuesPayload.push({ reason: it.reason, note: it.note, photo_url: photoUrl });
+      }
+
+      const { data: exD, error: exE } = await supabase.from('job_execution').update({
+        before_photos: beforePhotos.map((p) => p.url).filter(Boolean) as string[],
+        end_time: finishedAt.toISOString(),
+        signature_latitude: loc?.lat ?? null,
+        signature_longitude: loc?.lng ?? null,
+        execution_notes: combinedNotes || null,
+        progress_updates: progressUpdates.length > 0 ? progressUpdates : null,
+        reported_issues: issuesPayload,
+        total_paused_ms: paused, actual_worked_ms: workedMs, is_paused: false,
+      }).eq('order_id', orderId).select().single();
+      if (exE) throw new Error(exE.message);
+
+      // 3. Close the order with the complaint
+      const complaintFields = {
+        job_outcome: 'complaint',
+        complaint_category: COMPLAINT_CATEGORY,
+        complaint_reason: complaintReason,
+        complaint_images: urls,
+        complaint_notes: notes || null,
+        complaint_at: finishedAt.toISOString(),
+      };
+      let { error: stE } = await supabase.from('orders').update({ status: 'completed', ...complaintFields }).eq('id', orderId);
+      if (isMissingOutcomeColumnError(stE)) {
+        // Columns not added yet — still close the job; details are kept in job_execution notes/issues
+        console.warn('Complaint columns missing on orders — run the job_outcome_complaints migration.', stE?.message);
+        ({ error: stE } = await supabase.from('orders').update({ status: 'completed' }).eq('id', orderId));
+      }
+      if (stE) throw new Error(stE.message);
+
+      complaintPhotos.forEach((p) => URL.revokeObjectURL(p.preview));
+      setComplaintPhotos([]);
+      setComplaintOpen(false);
+      setExecRec(exD); setWorkEnd(finishedAt); setPhase('completed');
+      setOrder((pr: Record<string, unknown>) => ({ ...pr, status: 'completed', ...complaintFields }));
+      stopGps();
+    } catch (err) {
+      setComplaintError(err instanceof Error ? err.message : 'Could not submit the complaint.');
+    } finally {
+      setUploadStage('');
+      setSubmitting(false);
+    }
+  };
+
   /* ── Complete — opens preview modal ── */
   const isUploading = beforePhotos.some(p => !p.url) || afterPhotos.some(p => !p.url);
   const canComplete = beforePhotos.length >= MIN_PHOTOS && afterPhotos.length >= MIN_PHOTOS && hasSig && !isUploading;
@@ -926,7 +1064,7 @@ const endSelfieInputRef = useRef<HTMLInputElement | null>(null);
   };
 
   /* ── Actual submission (after confirm) ── */
-  const executeSubmit = async (endSelfieUrl: string | null = null) => {
+  const executeSubmit = async () => {
     setConfirmModalOpen(false);
     setSubmitting(true); setUploadStage('Uploading signature...');
     try {
@@ -973,77 +1111,23 @@ const endSelfieInputRef = useRef<HTMLInputElement | null>(null);
   progress_updates: progressUpdates.length > 0 ? progressUpdates : null,
   reported_issues: issueReportsPayload.length > 0 ? issueReportsPayload : null,
   total_paused_ms: totalPausedMs, actual_worked_ms: workedMs, is_paused: false,
-  end_selfie_url: endSelfieUrl,
 }).eq('order_id', orderId).select().single();
       if (exE) throw new Error(exE.message);
 
-      const { error: stE } = await supabase.from('orders').update({ status: 'completed' }).eq('id', orderId);
+      let { error: stE } = await supabase.from('orders').update({ status: 'completed', job_outcome: 'success' }).eq('id', orderId);
+      if (isMissingOutcomeColumnError(stE)) {
+        // job_outcome column not added yet (job_outcome_complaints migration) — still complete the job
+        ({ error: stE } = await supabase.from('orders').update({ status: 'completed' }).eq('id', orderId));
+      }
       if (stE) throw new Error(stE.message);
 
       if (previewLocName) setLocationName(previewLocName);
 
       setExecRec(exD); setWorkEnd(finishedAt); setPhase('completed');
-      setOrder((pr: any) => ({ ...pr, status: 'completed' })); stopGps();
+      setOrder((pr: any) => ({ ...pr, status: 'completed', job_outcome: 'success' })); stopGps();
     } catch (err: any) { setActionError(err.message || 'Could not complete job.'); } finally { setUploadStage(''); setSubmitting(false); }
   };
 
-  /* ── End Selfie Handlers ── */
-const handleEndSelfieFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  setEndSelfieError('');
-  setEndSelfieFile(file);
-  const reader = new FileReader();
-  reader.onload = () => setEndSelfiePreview(reader.result as string);
-  reader.readAsDataURL(file);
-};
-
-const retakeEndSelfie = () => {
-  setEndSelfiePreview(null);
-  setEndSelfieFile(null);
-  setEndSelfieError('');
-  if (endSelfieInputRef.current) endSelfieInputRef.current.value = '';
-};
-
-const closeEndSelfieModal = () => {
-  if (uploadingEndSelfie) return;
-  setEndSelfieModalOpen(false);
-  setEndSelfiePreview(null);
-  setEndSelfieFile(null);
-  setEndSelfieError('');
-};
-
-const confirmEndSelfieAndSubmit = async () => {
-  if (!endSelfieFile) {
-    setEndSelfieError('Please take a selfie to continue — it is required to close attendance for this job.');
-    return;
-  }
-  setUploadingEndSelfie(true);
-  setEndSelfieError('');
-  try {
-    const ext = endSelfieFile.name.split('.').pop() || 'jpg';
-    const path = `${orderId}/attendance-selfies/end-${Date.now()}.${ext}`;
-    const { error: uploadErr } = await supabase.storage.from('job-proofs').upload(path, endSelfieFile);
-    if (uploadErr) {
-      setEndSelfieError(`Selfie upload failed: ${uploadErr.message}`);
-      setUploadingEndSelfie(false);
-      return;
-    }
-    const { data: urlData } = supabase.storage.from('job-proofs').getPublicUrl(path);
-    const endSelfieUrl = urlData?.publicUrl || null;
-
-    setUploadingEndSelfie(false);
-    setEndSelfieModalOpen(false);
-    setEndSelfiePreview(null);
-    setEndSelfieFile(null);
-
-    await executeSubmit(endSelfieUrl);
-  } catch (err: any) {
-    console.error('Error during end-selfie submit flow:', err);
-    setEndSelfieError('Something went wrong. Please try again.');
-    setUploadingEndSelfie(false);
-  }
-};
 
   /* ─── Gate Renders ──────────────────────────────────────────────────────── */
   if (loading) return (
@@ -1137,12 +1221,30 @@ const confirmEndSelfieAndSubmit = async () => {
       {phase === 'completed' ? (
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-12">
           <div className="text-center mb-10 anim-fade">
-            <div className="w-20 h-20 rounded-full bg-green-50 border-4 border-green-200 flex items-center justify-center mx-auto mb-5">
-              <CheckCircle2 size={44} className="text-green-500" />
-            </div>
-            <h2 className="text-2xl lg:text-3xl font-black text-gray-900 mb-2">Job Completed Successfully</h2>
-            <p className="text-sm text-gray-500 max-w-md mx-auto">All proofs have been synced. Here is the full execution summary.</p>
+            {isComplaintOrder(order) ? (
+              <>
+                <div className="w-20 h-20 rounded-full bg-amber-50 border-4 border-amber-200 flex items-center justify-center mx-auto mb-5">
+                  <AlertTriangle size={40} className="text-amber-500" />
+                </div>
+                <h2 className="text-2xl lg:text-3xl font-black text-gray-900 mb-2">Job Closed with Complaint</h2>
+                <p className="text-sm text-gray-500 max-w-md mx-auto">The complaint and photos have been sent to the admin team.</p>
+              </>
+            ) : (
+              <>
+                <div className="w-20 h-20 rounded-full bg-green-50 border-4 border-green-200 flex items-center justify-center mx-auto mb-5">
+                  <CheckCircle2 size={44} className="text-green-500" />
+                </div>
+                <h2 className="text-2xl lg:text-3xl font-black text-gray-900 mb-2">Job Completed Successfully</h2>
+                <p className="text-sm text-gray-500 max-w-md mx-auto">All proofs have been synced. Here is the full execution summary.</p>
+              </>
+            )}
           </div>
+
+          {isComplaintOrder(order) && (
+            <div className="max-w-3xl mx-auto mb-8 anim-fade">
+              <ComplaintDetailsCard order={order} />
+            </div>
+          )}
 
           {/* Stats Grid — Travel/Work timer cards hidden from the executor (kept in code, unused here) */}
           <div className={`grid grid-cols-1 sm:grid-cols-2 ${SHOW_TIMER_UI ? 'xl:grid-cols-4' : 'xl:grid-cols-2 max-w-xl mx-auto'} gap-4 mb-8 anim-fade-d1`}>
@@ -1361,9 +1463,14 @@ const confirmEndSelfieAndSubmit = async () => {
                       {/* Pause/Resume control removed per request — handlePauseResume is kept intact for backward compatibility */}
 
                       {!finishingUp && (
-                        <button onClick={() => setFinishingUp(true)} className="w-full flex items-center justify-center gap-2.5 py-3.5 rounded-2xl text-sm font-black text-white shadow-lg transition-all hover:shadow-xl active:scale-[0.98] bg-slate-900 hover:bg-slate-800">
-                          <Flag size={18} /> Finish Work
-                        </button>
+                        <div className="grid grid-cols-2 gap-3">
+                          <button onClick={() => setFinishingUp(true)} className="flex items-center justify-center gap-2 py-3.5 rounded-2xl text-sm font-bold text-white shadow-sm transition-colors active:scale-[0.98] bg-green-600 hover:bg-green-700">
+                            <CheckCircle2 size={18} /> Success
+                          </button>
+                          <button onClick={openComplaint} className="flex items-center justify-center gap-2 py-3.5 rounded-2xl text-sm font-bold text-white shadow-sm transition-colors active:scale-[0.98] bg-red-500 hover:bg-red-600">
+                            <AlertTriangle size={18} /> Complaint
+                          </button>
+                        </div>
                       )}
 
                       {finishingUp && (
@@ -1589,9 +1696,12 @@ const confirmEndSelfieAndSubmit = async () => {
           )}
 
           {(phase === 'working' || phase === 'paused') && !finishingUp && (
-            <div className="flex gap-2">
-              <button onClick={() => setFinishingUp(true)} className="flex-1 flex items-center justify-center gap-2 py-3.5 rounded-2xl text-sm font-black text-white shadow-lg active:scale-[0.98] transition-transform bg-slate-900">
-                <Flag size={16} /> Finish Work
+            <div className="grid grid-cols-2 gap-2.5">
+              <button onClick={() => setFinishingUp(true)} className="flex items-center justify-center gap-2 py-3.5 rounded-2xl text-sm font-bold text-white shadow-sm active:scale-[0.98] transition-transform bg-green-600">
+                <CheckCircle2 size={17} /> Success
+              </button>
+              <button onClick={openComplaint} className="flex items-center justify-center gap-2 py-3.5 rounded-2xl text-sm font-bold text-white shadow-sm active:scale-[0.98] transition-transform bg-red-500">
+                <AlertTriangle size={17} /> Complaint
               </button>
             </div>
           )}
@@ -1769,7 +1879,7 @@ const confirmEndSelfieAndSubmit = async () => {
                 Go Back & Edit
               </button>
               <button
-  onClick={() => setEndSelfieModalOpen(true)}
+  onClick={() => executeSubmit()}
   disabled={submitting}
   className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-white bg-green-600 hover:bg-green-700 transition-colors disabled:opacity-60 flex items-center justify-center gap-2 shadow-lg"
 >
@@ -1781,84 +1891,174 @@ const confirmEndSelfieAndSubmit = async () => {
         </div>
       )}
 
-      {/* ═══════════════ END-OF-JOB ATTENDANCE SELFIE (mandatory) ═══════════════ */}
-{endSelfieModalOpen && (
-  <div className="fixed inset-0 z-[160] bg-black/50 backdrop-blur-sm flex items-center justify-center px-4">
-    <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 sm:p-6">
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-base sm:text-lg font-black text-gray-900 flex items-center gap-2">
-          <Camera size={20} className="text-[#8ED26B]" /> Selfie Required
-        </h3>
-        <button
-          onClick={closeEndSelfieModal}
-          disabled={uploadingEndSelfie}
-          className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 disabled:opacity-40"
+      {/* ═══════════════ COMPLAINT CLOSE-OUT (Product Issue + photos) ═══════════════ */}
+      {complaintOpen && (
+        <div
+          className="fixed inset-0 z-[150] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) closeComplaint(); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') closeComplaint(); }}
         >
-          <X size={18} />
-        </button>
-      </div>
-      <p className="text-sm text-gray-500 mb-4">
-        A selfie is mandatory to close attendance for this job. The job won't be marked complete without it.
-      </p>
-
-      <input
-        ref={endSelfieInputRef}
-        type="file"
-        accept="image/*"
-        capture="user"
-        onChange={handleEndSelfieFileChange}
-        className="hidden"
-        id="end-selfie-input"
-      />
-
-      {!endSelfiePreview ? (
-        <label
-          htmlFor="end-selfie-input"
-          className="flex flex-col items-center justify-center gap-2 w-full h-48 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer transition-colors"
-        >
-          <Camera size={32} className="text-gray-300" />
-          <span className="text-sm font-bold text-gray-500">Tap to take a selfie</span>
-        </label>
-      ) : (
-        <div className="relative w-full h-48 rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
-          <img src={endSelfiePreview} alt="Selfie preview" className="w-full h-full object-cover" />
-          <button
-            onClick={retakeEndSelfie}
-            disabled={uploadingEndSelfie}
-            className="absolute bottom-2 right-2 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold text-gray-700 bg-white/90 border border-gray-200 shadow-sm hover:bg-white transition-colors disabled:opacity-50"
+          <div
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            autoFocus
+            className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] flex flex-col outline-none"
           >
-            <RotateCcw size={13} /> Retake
-          </button>
+            {/* Grab handle (mobile) */}
+            <div className="sm:hidden flex justify-center pt-2.5"><span className="w-10 h-1.5 rounded-full bg-gray-200" /></div>
+
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 px-5 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-gray-100">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base sm:text-lg font-black text-gray-900">Close with Complaint</h3>
+                  <p className="text-xs sm:text-sm text-gray-500">Pick the issue and add photos. The admin team will follow up.</p>
+                </div>
+              </div>
+              <button onClick={closeComplaint} disabled={submitting} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 shrink-0 disabled:opacity-40" aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
+              {/* Category */}
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-gray-400">Category</span>
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-black text-amber-800">
+                  <Package size={13} /> {COMPLAINT_CATEGORY}
+                </span>
+              </div>
+
+              {/* Reason */}
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">1. Issue *</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {COMPLAINT_REASONS.map((reason) => {
+                    const active = complaintReason === reason;
+                    return (
+                      <label
+                        key={reason}
+                        className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 cursor-pointer transition-all ${
+                          active ? 'border-amber-400 bg-amber-50 ring-1 ring-amber-300' : 'border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="complaint-reason"
+                          checked={active}
+                          onChange={() => { setComplaintReason(reason); setComplaintError(''); }}
+                          className="w-4 h-4 accent-amber-600 shrink-0"
+                        />
+                        <span className={`text-sm font-semibold ${active ? 'text-amber-900' : 'text-gray-700'}`}>{reason}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Photos */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-[11px] font-black uppercase tracking-wider text-gray-400">2. Photos *</p>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                    complaintPhotos.length >= COMPLAINT_MIN_PHOTOS ? 'bg-green-50 text-green-600 border-green-200' : 'bg-gray-50 text-gray-500 border-gray-200'
+                  }`}>
+                    {complaintPhotos.length}/{COMPLAINT_MAX_PHOTOS}
+                  </span>
+                </div>
+
+                {complaintPhotos.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2 mb-3">
+                    {complaintPhotos.map((p, i) => (
+                      <div key={p.id} className="relative aspect-square rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={p.preview} alt={`Issue photo ${i + 1}`} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => removeComplaintPhoto(p.id)}
+                          disabled={submitting}
+                          className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center active:scale-95"
+                          aria-label={`Remove photo ${i + 1}`}
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {complaintPhotos.length < COMPLAINT_MAX_PHOTOS && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => complaintCamRef.current?.click()}
+                      disabled={submitting}
+                      className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/50 py-4 text-sm font-bold text-amber-800 active:scale-[0.98] transition-transform"
+                    >
+                      <Camera size={18} /> Take Photo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => complaintGalRef.current?.click()}
+                      disabled={submitting}
+                      className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 py-4 text-sm font-bold text-gray-600 active:scale-[0.98] transition-transform"
+                    >
+                      <ImageIcon size={18} /> Gallery
+                    </button>
+                  </div>
+                )}
+                <input ref={complaintCamRef} type="file" accept="image/*" capture="environment" onChange={addComplaintPhotos} className="hidden" />
+                <input ref={complaintGalRef} type="file" accept="image/*" multiple onChange={addComplaintPhotos} className="hidden" />
+              </div>
+
+              {/* Notes */}
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">3. Notes <span className="normal-case font-semibold">(optional)</span></p>
+                <textarea
+                  value={complaintNotes}
+                  onChange={(e) => setComplaintNotes(e.target.value)}
+                  rows={3}
+                  placeholder="Which item / part, what the customer said..."
+                  className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-100 focus:border-amber-300 resize-none"
+                />
+              </div>
+
+              {complaintError && (
+                <p className="text-xs font-semibold text-red-500 flex items-center gap-1.5">
+                  <AlertTriangle size={14} className="shrink-0" /> {complaintError}
+                </p>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div
+              className="flex gap-3 px-5 sm:px-6 pt-4 border-t border-gray-100"
+              style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
+            >
+              <button
+                onClick={closeComplaint}
+                disabled={submitting}
+                className="flex-1 px-4 py-3.5 rounded-xl text-sm font-bold text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 transition-colors disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={submitComplaint}
+                disabled={submitting}
+                className="flex-[1.4] px-4 py-3.5 rounded-xl text-sm font-black text-white bg-amber-600 hover:bg-amber-700 transition-colors disabled:opacity-60 flex items-center justify-center gap-2 shadow-md"
+              >
+                {submitting ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                {submitting ? (uploadStage || 'Submitting...') : 'Submit Complaint'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
-
-      {endSelfieError && (
-        <p className="text-xs font-semibold text-red-500 mt-3 flex items-center gap-1.5">
-          <AlertTriangle size={14} className="shrink-0" /> {endSelfieError}
-        </p>
-      )}
-
-      <div className="flex gap-3 mt-5">
-        <button
-          onClick={closeEndSelfieModal}
-          disabled={uploadingEndSelfie}
-          className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 transition-colors disabled:opacity-50"
-        >
-          Cancel
-        </button>
-        <button
-          onClick={confirmEndSelfieAndSubmit}
-          disabled={uploadingEndSelfie || !endSelfieFile}
-          className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-white shadow-sm transition-all disabled:opacity-60 flex items-center justify-center gap-2"
-          style={{ backgroundColor: '#8ED26B' }}
-        >
-          {uploadingEndSelfie ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-          {uploadingEndSelfie ? 'Closing...' : 'Confirm & Close Job'}
-        </button>
-      </div>
-    </div>
-  </div>
-)}
 
       {/* Camera Modal */}
       <CameraModal open={camOpen} onClose={() => setCamOpen(false)} onCapture={handleCamCapture} />

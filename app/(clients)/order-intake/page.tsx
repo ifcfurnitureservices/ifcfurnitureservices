@@ -4,15 +4,13 @@ import * as XLSX from 'xlsx';
 import { createClient } from '@/app/utils/supabase/client';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  Plus, Trash2, Edit2, Search, Package, MapPin,
-  Upload, Eye, Check, X, AlertCircle, CheckCircle,
-  Loader2, Calendar, List, FilePlus, Ban, Clock3,
-  FileQuestion, User, ClipboardList, FileSpreadsheet, FileDown,
-  Filter, ChevronLeft, ChevronRight, ArrowUpDown
+  Plus, Trash2, Edit2, Search, Package, MapPin, Upload, Eye, Check, X, AlertCircle, CheckCircle, Loader2, Calendar, List, FilePlus, Ban, Clock3, User, ClipboardList, ChevronLeft, ChevronRight
 } from 'lucide-react';
-import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
+import { useFileUploadGuard } from '@/app/components/FileUploadHelper';
 import ClientPageHeader from '@/app/components/client/ClientPageHeader';
 import { FormSection, FieldLabel } from '@/app/components/client/FormBits';
+import ExcelUploadButtons from '@/app/components/portal/ExcelUploadButtons';
+import { parseExcelDate, toDDMMYYYY, normalizeExcelHeader, EXCEL_DATE_FORMAT } from '@/app/utils/excelDates';
 
 type Tab = 'list' | 'create';
 type FormStep = 'form' | 'review' | 'success';
@@ -138,20 +136,22 @@ const EXCEL_REQUIRED_FIELDS = [
 ];
 
 // Header as it appears in the downloadable sample (required columns get "*")
-const headerLabel = (col: string) => (EXCEL_REQUIRED_FIELDS.includes(col) ? `${col}*` : col);
+const EXCEL_DATE_COLUMNS = ['Date', 'Schedule Date'];
+const headerLabel = (col: string) =>
+  `${col}${EXCEL_REQUIRED_FIELDS.includes(col) ? '*' : ''}${EXCEL_DATE_COLUMNS.includes(col) ? ` (${EXCEL_DATE_FORMAT})` : ''}`;
 
 // Strip the "*" marker / extra spaces from uploaded headers so "Date*", "Date *" and "Date" all map to "Date"
 const normalizeRowKeys = (row: Record<string, any>) => {
   const out: Record<string, any> = {};
   Object.entries(row).forEach(([k, v]) => {
-    const key = k.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    const key = normalizeExcelHeader(k);
     if (out[key] === undefined || out[key] === '') out[key] = v;
   });
   return out;
 };
 
 const SAMPLE_ROW = {
-  'Date': '2026-07-02',
+  'Date': '02-07-2026',
   'OrderId': 'ORD-SAMPLE-123',
   'Customer Name': 'John Doe (example)',
   'Phone': '9800000000',
@@ -170,7 +170,7 @@ const SAMPLE_ROW = {
   'State': 'Delhi',
   'Remarks / Special Comments': 'Handle with care',
   'Type of Service': 'Delivery & Installation',
-  'Schedule Date': '2026-07-02',
+  'Schedule Date': '03-07-2026',
   'PRODUCT LINK': 'https://example.com/product'
 };
 
@@ -199,29 +199,6 @@ const isTemplatePlaceholderRow = (row: any): boolean => {
   return placeholderHits.length >= 4;
 };
 
-const excelSerialToDateStr = (val: any): string => {
-  if (val === null || val === undefined || val === '') return '';
-  const str = val.toString().trim();
-
-  if (/^\d+(\.\d+)?$/.test(str)) {
-    const serial = Number(str);
-    const utcDays = Math.floor(serial - 25569); 
-    const utcMs = utcDays * 86400 * 1000;
-    const date = new Date(utcMs);
-    if (!isNaN(date.getTime())) {
-      return date.toISOString().split('T')[0];
-    }
-  }
-
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-
-  if (/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(str)) {
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) return parsed.toISOString().split('T')[0];
-  }
-
-  return '';
-};
 
 // ── Inner component handling the logic ──
 function ClientOrdersContent() {
@@ -689,6 +666,9 @@ function ClientOrdersContent() {
       const labelledRow: Record<string, any> = {};
       IMPORT_COLUMNS.forEach(k => { labelledRow[headerLabel(k)] = (SAMPLE_ROW as any)[k]; });
       if (allowedServices.length) labelledRow[headerLabel('Type of Service')] = allowedServices[0];
+      const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+      labelledRow[headerLabel('Date')] = toDDMMYYYY();
+      labelledRow[headerLabel('Schedule Date')] = toDDMMYYYY(tomorrow);
       const ws = XLSX.utils.json_to_sheet([labelledRow], { header: IMPORT_COLUMNS.map(headerLabel) });
       const cols = IMPORT_COLUMNS.map(k => ({
         wch: Math.min(40, Math.max(12, headerLabel(k).length, String((SAMPLE_ROW as any)[k] || '').length))
@@ -702,6 +682,15 @@ function ClientOrdersContent() {
       const svcWs = XLSX.utils.json_to_sheet(svcRows);
       svcWs['!cols'] = [{ wch: 48 }];
       XLSX.utils.book_append_sheet(wb, svcWs, 'Allowed Service Types');
+      const helpWs = XLSX.utils.aoa_to_sheet([
+        ['How to fill this file'],
+        ['• Columns marked * are mandatory.'],
+        [`• Dates (Date, Schedule Date) must be in ${EXCEL_DATE_FORMAT} format, e.g. ${toDDMMYYYY()}.`],
+        ['• Type of Service: copy one name exactly from the "Allowed Service Types" sheet (one per row).'],
+        ['• Delete the example row before uploading.'],
+      ]);
+      helpWs['!cols'] = [{ wch: 95 }];
+      XLSX.utils.book_append_sheet(wb, helpWs, 'Instructions');
       XLSX.writeFile(wb, `INSTAFITCORE_Bulk_Import_Sample.xlsx`);
       showSuccess('Sample format downloaded.');
     } catch (err) {
@@ -750,6 +739,14 @@ function ClientOrdersContent() {
 
       const rowErrors: string[] = [];
       if (missingFields.length > 0) rowErrors.push(`Missing: ${missingFields.join(', ')}`);
+
+      // Dates must be real dates in DD-MM-YYYY
+      EXCEL_DATE_COLUMNS.forEach(col => {
+        const raw = row[col];
+        if (raw !== undefined && raw !== null && raw.toString().trim() !== '' && !parseExcelDate(raw)) {
+          rowErrors.push(`${col} "${raw}" is not a valid date. Use ${EXCEL_DATE_FORMAT}, e.g. ${toDDMMYYYY()}`);
+        }
+      });
 
       // Type of Service must match an assigned service name exactly (one per row)
       const service = (row['Type of Service'] ?? '').toString().replace(/\s+/g, ' ').trim();
@@ -865,7 +862,7 @@ function ClientOrdersContent() {
 
       return {
         client_id: clientData.id, 
-        date_str: excelSerialToDateStr(o['Date']),
+        date_str: parseExcelDate(o['Date']),
         // FIX: Automatically attach the logged-in client's name so it shows in Admin Panel
         client: clientData?.full_name || o['Client'] || '',
         service_company: o['Service Company'] || '',
@@ -887,7 +884,7 @@ function ClientOrdersContent() {
         state: o['State'] || '',
         remarks: o['Remarks / Special Comments'] || '',
         type_of_service: o['Type of Service'] || '',
-        scheduled_date: excelSerialToDateStr(o['Schedule Date']) || new Date().toISOString().split('T')[0],
+        scheduled_date: parseExcelDate(o['Schedule Date']) || new Date().toISOString().split('T')[0],
         product_link: o['PRODUCT LINK'] || '',
         status: 'pending',
         // NEW FIELDS
@@ -1151,39 +1148,12 @@ function ClientOrdersContent() {
           subtitle={<>Welcome back, <span className="font-semibold text-gray-700">{clientData?.full_name?.split(' ')[0] || 'Client'}</span> — create, manage and track your furniture service orders</>}
           actions={
             <>
-            {uploading && (
-              <span className="text-xs text-gray-500 flex items-center gap-1.5 bg-gray-100 px-3 py-2 rounded-lg border border-gray-200">
-                <Loader2 size={14} className="animate-spin text-[#8ED26B]" /> Importing…
-              </span>
-            )}
-            <button
-              onClick={downloadSampleFormat}
-              disabled={uploading}
-              title="Download template format"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition shadow-sm bg-white text-gray-500 hover:bg-gray-50 border border-dashed border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <FileQuestion size={15} className="text-gray-400" />
-              Sample Format
-            </button>
-            <div className="flex flex-col items-end gap-1">
-              <UploadLimitNotice variant="compact" text="Upload document under 50 MB" />
-              <label className="cursor-pointer">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleFileUpload}
-                  disabled={uploading}
-                  className="hidden"
-                />
-                <span className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition shadow-sm
-                  bg-white text-gray-700 hover:bg-gray-50 border border-gray-200
-                  ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
-                  <Upload size={15} className="text-gray-400" />
-                  Bulk Import (.xlsx)
-                </span>
-              </label>
-            </div>
+            <ExcelUploadButtons
+              inputRef={fileInputRef}
+              onFileChange={handleFileUpload}
+              onDownloadSample={downloadSampleFormat}
+              uploading={uploading}
+            />
             <button
               onClick={handleCreateNewOrder}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30 transition"

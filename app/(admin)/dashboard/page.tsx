@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/app/utils/supabase/client';
 import { Package, Clock, CheckCircle, XCircle, Filter, Calendar, Layers, Box } from 'lucide-react';
+import { isRejectedOrder } from '@/app/utils/rejection';
 import { 
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, 
   LineChart, Line, CartesianGrid 
@@ -65,6 +66,9 @@ export default function DashboardPage() {
         } else {
           mappedStatus = 'pending'; // covers submitted, assigned, in_progress, awaiting_countertop, etc.
         }
+      } else if (isRejectedOrder(item)) {
+        // Executor-rejected (status 'failed') and cancelled orders share the red card
+        mappedStatus = 'cancelled';
       }
 
       return {
@@ -277,7 +281,7 @@ export default function DashboardPage() {
               onClick={() => handleKpiClick('completed')} 
             />
             <KPICard 
-              title="Orders Cancelled" 
+              title="Cancelled / Failed" 
               value={cancelledOrders} 
               icon={XCircle} 
               color="#ef4444" 

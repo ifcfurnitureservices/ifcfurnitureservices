@@ -4,15 +4,20 @@ import { useSearchParams } from 'next/navigation';
 import * as XLSX from 'xlsx';
 import { createClient } from '@/app/utils/supabase/client';
 import {
-  Plus, Trash2, Edit2, Search, Package, MapPin,
-  Upload, Eye, Check, X, AlertCircle, CheckCircle,
-  Loader2, Calendar, List, FilePlus, Ban, Clock3,
+  Plus, Trash2, Edit2, Search, Package, Upload, Eye, Check, X, AlertCircle, CheckCircle, Loader2, Calendar, List, FilePlus, Ban, Clock3,
+  AlertTriangle,
 } from 'lucide-react';
-import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
+import { isRejectedOrder } from '@/app/utils/rejection';
+import RejectionDetailsCard from '@/app/components/RejectionDetailsCard';
+import ComplaintDetailsCard from '@/app/components/ComplaintDetailsCard';
+import { isComplaintOrder } from '@/app/utils/complaint';
+import { useFileUploadGuard } from '@/app/components/FileUploadHelper';
 import PageHeader from '@/app/components/portal/PageHeader';
+import ExcelUploadButtons from '@/app/components/portal/ExcelUploadButtons';
+import { parseExcelDate, toDDMMYYYY, normalizeExcelHeader, EXCEL_DATE_FORMAT } from '@/app/utils/excelDates';
 
 type Tab = 'list' | 'create';
-type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'cancelled';
+type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'complaint' | 'cancelled';
 
 const EMPTY_FORM = {
   date_str: '',
@@ -73,28 +78,25 @@ const getServiceCode = (servicesStr: string) => {
   }
 };
 
-const excelSerialToDateStr = (val: any): string => {
-  if (val === null || val === undefined || val === '') return '';
-  const str = val.toString().trim();
 
-  if (/^\d+(\.\d+)?$/.test(str)) {
-    const serial = Number(str);
-    const utcDays = Math.floor(serial - 25569); 
-    const utcMs = utcDays * 86400 * 1000;
-    const date = new Date(utcMs);
-    if (!isNaN(date.getTime())) {
-      return date.toISOString().split('T')[0];
-    }
-  }
-
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-
-  if (/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(str)) {
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) return parsed.toISOString().split('T')[0];
-  }
-
-  return '';
+// ── Bulk import format (admin) ──
+const ADMIN_IMPORT_COLUMNS = [
+  'Date', 'Client', 'Service Company', 'OrderId', 'Customer Name', 'Phone', 'Email',
+  'SKU', 'Product Name', 'Qty', 'Image', 'Pincode', 'City', 'Address', 'Location', 'Landmark',
+  'State', 'Remarks / Special Comments', 'Type of Service', 'Order Date', 'Purchase Date',
+  'Date of Appointment', 'PRODUCT LINK',
+];
+const ADMIN_REQUIRED_COLUMNS = ['Customer Name'];
+const ADMIN_DATE_COLUMNS = ['Date', 'Order Date', 'Purchase Date', 'Date of Appointment'];
+const adminHeaderLabel = (col: string) =>
+  `${col}${ADMIN_REQUIRED_COLUMNS.includes(col) ? '*' : ''}${ADMIN_DATE_COLUMNS.includes(col) ? ` (${EXCEL_DATE_FORMAT})` : ''}`;
+const normalizeAdminRow = (row: Record<string, any>) => {
+  const out: Record<string, any> = {};
+  Object.entries(row).forEach(([k, v]) => {
+    const key = normalizeExcelHeader(k);
+    if (out[key] === undefined || out[key] === '') out[key] = v;
+  });
+  return out;
 };
 
 const STATUS_FILTERS: { id: StatusFilter; label: string; icon: any }[] = [
@@ -102,13 +104,13 @@ const STATUS_FILTERS: { id: StatusFilter; label: string; icon: any }[] = [
   { id: 'pending', label: 'Pending', icon: Calendar },
   { id: 'in_progress', label: 'In Progress', icon: Clock3 },
   { id: 'completed', label: 'Completed', icon: Check },
-  { id: 'cancelled', label: 'Cancelled', icon: Ban },
+  { id: 'complaint', label: 'Complaints', icon: AlertTriangle },
+  { id: 'cancelled', label: 'Cancelled / Failed', icon: Ban },
 ];
 
 const ORDER_TABLE_COLUMNS = [
   { label: 'Order ID', key: 'order_id' },
-  { label: 'Job ID', key: 'job_id' },
-  { label: 'Client Name', key: 'client' },
+  { label: 'Job ID / Client', key: 'client' },
   { label: 'Customer', key: 'customer_name' },
   { label: 'Product', key: 'product_name' },
   { label: 'Date', key: 'purchase_date' },
@@ -142,7 +144,7 @@ export default function OrderIntakePage() {
 
   useEffect(() => {
     const statusParam = searchParams.get('status');
-    const validStatuses: StatusFilter[] = ['all', 'pending', 'in_progress', 'completed', 'cancelled'];
+    const validStatuses: StatusFilter[] = ['all', 'pending', 'in_progress', 'completed', 'complaint', 'cancelled'];
     if (statusParam && validStatuses.includes(statusParam as StatusFilter)) {
       setStatusFilter(statusParam as StatusFilter);
     }
@@ -468,7 +470,27 @@ export default function OrderIntakePage() {
     setUploading(true);
     setErrorMsg('');
 
-    const validOrders = ordersData.filter(o => o['Customer Name']);
+    const rows = ordersData.map(normalizeAdminRow);
+    const dateErrors: string[] = [];
+    rows.forEach((row, i) => {
+      ADMIN_DATE_COLUMNS.forEach(col => {
+        const raw = row[col];
+        if (raw !== undefined && raw !== null && raw.toString().trim() !== '' && !parseExcelDate(raw)) {
+          dateErrors.push(`Row ${i + 2}: ${col} "${raw instanceof Date ? raw.toDateString() : raw}"`);
+        }
+      });
+    });
+    if (dateErrors.length > 0) {
+      setErrorMsg(
+        `Upload failed — invalid dates. Use ${EXCEL_DATE_FORMAT} (e.g. ${toDDMMYYYY()}). ` +
+        dateErrors.slice(0, 8).join('; ') + (dateErrors.length > 8 ? `; …and ${dateErrors.length - 8} more` : '')
+      );
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    const validOrders = rows.filter(o => o['Customer Name']);
     if (validOrders.length === 0) {
       setErrorMsg('No valid data found. Ensure your file has a "Customer Name" column.');
       setUploading(false);
@@ -518,7 +540,7 @@ export default function OrderIntakePage() {
 
       return {
         job_id: finalJobId,
-        date_str: o['Date*']?.toString(),
+        date_str: parseExcelDate(o['Date']),
         client: o['Client'],
         client_id: matchedClient?.id || null, 
         service_company: o['Service Company'],
@@ -539,11 +561,11 @@ export default function OrderIntakePage() {
         state: o['State'],
         remarks: o['Remarks / Special Comments'],
         type_of_service: o['Type of Service'],
-        purchase_date: o['Purchase Date']?.toString() || todayStr,
-        date_of_appointment: o['Date of Appointment']?.toString(),
+        purchase_date: parseExcelDate(o['Purchase Date']) || todayStr,
+        date_of_appointment: parseExcelDate(o['Date of Appointment']) || null,
         product_link: o['PRODUCT LINK'],
         status: 'pending',
-        order_date: excelSerialToDateStr(o['Order Date']) || todayStr,
+        order_date: parseExcelDate(o['Order Date']) || todayStr,
         invoice_no: finalInvoiceNo,
         invoice_date: todayStr,
       };
@@ -564,6 +586,57 @@ export default function OrderIntakePage() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const downloadSampleFormat = () => {
+    try {
+      const today = toDDMMYYYY();
+      const tomorrowDate = new Date(); tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+      const sample: Record<string, any> = {
+        'Date': today,
+        'Client': clientsList[0]?.full_name || 'Sample Client Ltd',
+        'Service Company': 'Sample Service Co',
+        'OrderId': 'ORD-SAMPLE-123',
+        'Customer Name': 'John Doe (example)',
+        'Phone': '9800000000',
+        'Email': 'john@example.com',
+        'SKU': 'SKU-001',
+        'Product Name': 'Sample Furniture Name',
+        'Qty': 1,
+        'Image': 'https://example.com/img.jpg',
+        'Pincode': '110001',
+        'City': 'New Delhi',
+        'Address': '123, Sample Street',
+        'Location': 'Ground Floor',
+        'Landmark': 'Near Metro Station',
+        'State': 'Delhi',
+        'Remarks / Special Comments': 'Handle with care',
+        'Type of Service': 'Delivery & Installation',
+        'Order Date': today,
+        'Purchase Date': today,
+        'Date of Appointment': toDDMMYYYY(tomorrowDate),
+        'PRODUCT LINK': 'https://example.com/product',
+      };
+      const labelled: Record<string, any> = {};
+      ADMIN_IMPORT_COLUMNS.forEach(c => { labelled[adminHeaderLabel(c)] = sample[c]; });
+      const ws = XLSX.utils.json_to_sheet([labelled], { header: ADMIN_IMPORT_COLUMNS.map(adminHeaderLabel) });
+      ws['!cols'] = ADMIN_IMPORT_COLUMNS.map(c => ({ wch: Math.min(40, Math.max(12, adminHeaderLabel(c).length, String(sample[c] ?? '').length)) }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Sample Format');
+      const helpWs = XLSX.utils.aoa_to_sheet([
+        ['How to fill this file'],
+        ['• Customer Name is mandatory.'],
+        [`• All dates must be in ${EXCEL_DATE_FORMAT} format, e.g. ${today}.`],
+        ['• Client must match a client name exactly as created in Client Credentials.'],
+        ['• Delete the example row before uploading.'],
+      ]);
+      helpWs['!cols'] = [{ wch: 90 }];
+      XLSX.utils.book_append_sheet(wb, helpWs, 'Instructions');
+      XLSX.writeFile(wb, 'INSTAFITCORE_Admin_Bulk_Import_Sample.xlsx');
+      showSuccess('Sample format downloaded.');
+    } catch {
+      setErrorMsg('Failed to download sample format.');
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFile = e.target.files?.[0];
     if (!rawFile) return;
@@ -575,7 +648,7 @@ export default function OrderIntakePage() {
     const reader = new FileReader();
     reader.onload = (evt) => {
       const data = evt.target?.result;
-      const workbook = XLSX.read(data, { type: 'binary' });
+      const workbook = XLSX.read(data, { type: 'binary', cellDates: true });
       const json = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
       processOrders(json);
     };
@@ -600,7 +673,13 @@ export default function OrderIntakePage() {
       o.city?.toLowerCase().includes(search.toLowerCase()) ||
       o.order_id?.toLowerCase().includes(search.toLowerCase());
 
-    const matchesStatus = statusFilter === 'all' || o.status === statusFilter;
+    const matchesStatus =
+      statusFilter === 'all' ||
+      (statusFilter === 'cancelled'
+        ? isRejectedOrder(o)
+        : statusFilter === 'complaint'
+          ? isComplaintOrder(o)
+          : o.status === statusFilter);
     return matchesSearch && matchesStatus;
   });
 
@@ -608,6 +687,9 @@ export default function OrderIntakePage() {
     const map: Record<string, { label: string; cls: string }> = {
       completed:   { label: '✓ Completed',   cls: 'bg-emerald-50 text-emerald-700' },
       cancelled:   { label: '✕ Cancelled',   cls: 'bg-red-50 text-red-700' },
+      failed:      { label: '✕ Failed (Rejected)', cls: 'bg-red-50 text-red-700' },
+      complaint:   { label: '⚠ Completed · Complaint', cls: 'bg-amber-50 text-amber-700' },
+      rejected:    { label: '✕ Rejected',    cls: 'bg-red-50 text-red-700' },
       in_progress: { label: '● In Progress', cls: 'bg-blue-50 text-blue-700' },
       pending:     { label: '○ Pending',      cls: 'bg-amber-50 text-amber-700' },
     };
@@ -660,30 +742,12 @@ export default function OrderIntakePage() {
           subtitle="Create, update, and track furniture service orders"
           actions={
             <>
-            {uploading && (
-              <span className="text-xs text-gray-500 flex items-center gap-1.5 bg-gray-100 px-3 py-2 rounded-lg border border-gray-200">
-                <Loader2 size={14} className="animate-spin text-blue-500" /> Processing…
-              </span>
-            )}
-            <div className="flex flex-col items-end gap-1">
-              <UploadLimitNotice variant="compact" text="Upload document under 50 MB" />
-              <label className="cursor-pointer">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleFileUpload}
-                  disabled={uploading}
-                  className="hidden"
-                />
-                <span className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shadow-sm
-                  bg-white text-gray-700 hover:bg-gray-50 border border-gray-200
-                  ${uploading ? 'opacity-60 pointer-events-none' : ''}`}>
-                  <Upload size={15} className="text-gray-400" />
-                  Bulk Import (.xlsx)
-                </span>
-              </label>
-            </div>
+            <ExcelUploadButtons
+              inputRef={fileInputRef}
+              onFileChange={handleFileUpload}
+              onDownloadSample={downloadSampleFormat}
+              uploading={uploading}
+            />
             <button
               onClick={() => { resetForm(); setActiveTab('create'); }}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-white text-sm font-bold transition bg-[#8ED26B] hover:brightness-95 shadow-sm shadow-[#8ED26B]/30"
@@ -777,13 +841,14 @@ export default function OrderIntakePage() {
                         {ORDER_TABLE_COLUMNS.map(col => (
                           <td key={col.key} className="px-4 py-3">
                             {col.key === 'status' ? (
-                              <StatusBadge status={order.status} />
+                              <StatusBadge status={isComplaintOrder(order) ? 'complaint' : order.status} />
                             ) : col.key === 'purchase_date' ? (
                               <span className="text-xs text-gray-700">{formatDate(order[col.key])}</span>
                             ) : col.key === 'client' ? (
-                              <div className="text-xs">
-                                <p className="font-semibold text-gray-900">{order.client ? truncate(order.client, 25) : '—'}</p>
-                                <p className="text-gray-500">{order.client_id ? getRealClientId(order.client_id) : '—'}</p>
+                              <div className="text-xs space-y-0.5 min-w-[140px]">
+                                <p className="font-mono font-bold text-[#4E9A2E] whitespace-nowrap" title={order.job_id || ''}>{order.job_id || '—'}</p>
+                                <p className="font-semibold text-gray-900" title={order.client || ''}>{order.client ? truncate(order.client, 25) : '—'}</p>
+                                {order.client_id && <p className="text-gray-500">{getRealClientId(order.client_id)}</p>}
                               </div>
                             ) : col.key === 'customer_name' ? (
                               <div className="text-xs">
@@ -846,7 +911,7 @@ export default function OrderIntakePage() {
                           {order.client || '—'} {order.client_id ? `(${getRealClientId(order.client_id)})` : ''} · Job: {order.job_id || '—'}
                         </p>
                       </div>
-                      <StatusBadge status={order.status} />
+                      <StatusBadge status={isComplaintOrder(order) ? 'complaint' : order.status} />
                     </div>
                     <div className="space-y-1.5 mb-3">
                       <p className="text-xs text-gray-600"><span className="font-semibold">Product:</span> {truncate(order.product_name)}</p>
@@ -1264,6 +1329,8 @@ export default function OrderIntakePage() {
             </div>
 
             <div className="p-4 sm:p-6 space-y-6">
+              {isRejectedOrder(viewOrder) && <RejectionDetailsCard order={viewOrder} title="Executor Rejection Details" />}
+              {isComplaintOrder(viewOrder) && <ComplaintDetailsCard order={viewOrder} title="Executor Complaint" />}
               {[
                 {
                   title: 'Client Information',

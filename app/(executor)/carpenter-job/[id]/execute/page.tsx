@@ -41,16 +41,8 @@ export default function CarpenterExecutionPage() {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   // ── Morning Check-in States (Start Day) ──
-  const [selfie, setSelfie] = useState<{ file: File; preview: string } | null>(null);
   const [sitePhoto, setSitePhoto] = useState<{ file: File; preview: string } | null>(null);
 
-  // ── End Shift Selfie (mandatory before clock-out can complete) ──
-  const [endSelfieModalOpen, setEndSelfieModalOpen] = useState(false);
-  const [endSelfiePreview, setEndSelfiePreview] = useState<string | null>(null);
-  const [endSelfieFile, setEndSelfieFile] = useState<File | null>(null);
-  const [endSelfieError, setEndSelfieError] = useState('');
-  const [uploadingEndSelfie, setUploadingEndSelfie] = useState(false);
-  const endSelfieInputRef = useRef<HTMLInputElement | null>(null);
 
   // ── Task Update States ──
   const [taskCategory, setTaskCategory] = useState('');
@@ -167,8 +159,8 @@ export default function CarpenterExecutionPage() {
   // 1. MORNING CHECK-IN
   // ==========================================
   const handleStartDay = async () => {
-    if (!selfie || !sitePhoto) {
-      setActionError("Both Selfie and Site Photo are required to start the day.");
+    if (!sitePhoto) {
+      setActionError("A Site Photo is required to start the day.");
       return;
     }
     setSubmitting(true);
@@ -180,13 +172,10 @@ export default function CarpenterExecutionPage() {
         const lng = pos.coords.longitude;
         const now = new Date().toISOString();
 
-        const selfiePath = `${projectId}/daily-log-${Date.now()}-selfie.jpg`;
         const sitePath = `${projectId}/daily-log-${Date.now()}-site.jpg`;
         
-        await supabase.storage.from('modular-project-docs').upload(selfiePath, selfie.file);
         await supabase.storage.from('modular-project-docs').upload(sitePath, sitePhoto.file);
         
-        const selfieUrl = supabase.storage.from('modular-project-docs').getPublicUrl(selfiePath).data.publicUrl;
         const siteUrl = supabase.storage.from('modular-project-docs').getPublicUrl(sitePath).data.publicUrl;
 
         const { data, error } = await supabase.from('modular_daily_logs').insert({
@@ -196,7 +185,6 @@ export default function CarpenterExecutionPage() {
           check_in_time: now,
           gps_latitude: lat,
           gps_longitude: lng,
-          selfie_url: selfieUrl,
           site_photo_url: siteUrl,
         }).select().single();
         
@@ -210,7 +198,6 @@ export default function CarpenterExecutionPage() {
         setDailyLog(data);
         startTimer(new Date(now));
         
-        setSelfie(null);
         setSitePhoto(null);
         setSubmitting(false);
 
@@ -238,85 +225,16 @@ export default function CarpenterExecutionPage() {
       title: "End Shift",
       message: "Are you sure you want to clock out and end your work day?",
       onConfirm: () => {
-        setEndSelfieError('');
-        setEndSelfiePreview(null);
-        setEndSelfieFile(null);
-        setEndSelfieModalOpen(true);
+        handleEndDay();
       }
     });
   };
 
-  const closeEndSelfieModal = () => {
-    if (uploadingEndSelfie) return;
-    setEndSelfieModalOpen(false);
-    setEndSelfiePreview(null);
-    setEndSelfieFile(null);
-    setEndSelfieError('');
-  };
-
-  const handleEndSelfieFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setEndSelfieError('');
-    setEndSelfieFile(file);
-    const reader = new FileReader();
-    reader.onload = () => setEndSelfiePreview(reader.result as string);
-    reader.readAsDataURL(file);
-  };
-
-  const retakeEndSelfie = () => {
-    setEndSelfiePreview(null);
-    setEndSelfieFile(null);
-    setEndSelfieError('');
-    if (endSelfieInputRef.current) endSelfieInputRef.current.value = '';
-  };
-
-  // ==========================================
-  // 3. UPLOAD SELFIE -> THEN HANDLE END DAY
-  // ==========================================
-  const confirmEndSelfieAndEndDay = async () => {
-    if (!endSelfieFile) {
-      setEndSelfieError('Please take a selfie to continue — it is required to end your shift.');
-      return;
-    }
-
-    setUploadingEndSelfie(true);
-    setEndSelfieError('');
-
-    try {
-      const ext = endSelfieFile.name.split('.').pop() || 'jpg';
-      const path = `${projectId}/end-shift-selfies/${Date.now()}.${ext}`;
-
-      const { error: uploadErr } = await supabase.storage
-        .from('modular-project-docs')
-        .upload(path, endSelfieFile);
-
-      if (uploadErr) {
-        setEndSelfieError(`Selfie upload failed: ${uploadErr.message}`);
-        setUploadingEndSelfie(false);
-        return;
-      }
-
-      const { data: urlData } = supabase.storage.from('modular-project-docs').getPublicUrl(path);
-      const endSelfieUrl = urlData?.publicUrl || null;
-
-      setUploadingEndSelfie(false);
-      setEndSelfieModalOpen(false);
-      setEndSelfiePreview(null);
-      setEndSelfieFile(null);
-
-      await handleEndDay(endSelfieUrl);
-    } catch (err: any) {
-      console.error('Error during end-selfie clock-out flow:', err);
-      setEndSelfieError('Something went wrong. Please try again.');
-      setUploadingEndSelfie(false);
-    }
-  };
 
   // ==========================================
   // COMBINED END DAY & PROJECT COMPLETION LOGIC
   // ==========================================
-  const handleEndDay = async (endSelfieUrl: string | null) => {
+  const handleEndDay = async () => {
     setSubmitting(true);
     
     try {
@@ -327,7 +245,7 @@ export default function CarpenterExecutionPage() {
       if (dailyLog) {
         await supabase
           .from('modular_daily_logs')
-          .update({ check_out_time: now, check_out_selfie_url: endSelfieUrl })
+          .update({ check_out_time: now })
           .eq('id', dailyLog.id);
           
         if (timerRef.current) clearInterval(timerRef.current);
@@ -374,7 +292,7 @@ export default function CarpenterExecutionPage() {
           console.error("Failed to notify final completion", err);
         }
 
-        // Refresh logs so the final checkout selfie displays instantly
+        // Refresh logs so the final check-out displays instantly
         const { data: logs } = await supabase
           .from('modular_daily_logs')
           .select('*')
@@ -389,7 +307,7 @@ export default function CarpenterExecutionPage() {
 
         setAlertPrompt({
           title: "Job & Shift Completed!",
-          message: "The final sign-offs and your check-out selfie have been submitted. This project is now closed.",
+          message: "The final sign-offs have been submitted. This project is now closed.",
           type: 'success',
           onClose: () => router.push('/my-orders')
         });
@@ -572,18 +490,15 @@ export default function CarpenterExecutionPage() {
   // FINAL PROJECT MANAGER SIGN OFF
   // ==========================================
   const handleFinalSignOffComplete = async () => {
-    // 1. Validate form completely before showing selfie screen
+    // 1. Validate form completely
     if (!pmName.trim() || !hasSig) {
       setActionError("Project Manager Name and Signature are required before completing.");
       return;
     }
     
-    // 2. Clear any errors and instantly trigger the End Shift Selfie requirement
+    // 2. End the shift and submit the sign-offs
     setActionError('');
-    setEndSelfieError('');
-    setEndSelfiePreview(null);
-    setEndSelfieFile(null);
-    setEndSelfieModalOpen(true);
+    await handleEndDay();
   };
 
   // ==========================================
@@ -900,20 +815,8 @@ export default function CarpenterExecutionPage() {
                   <MapPin size={16} className="text-[#8ED26B]" /> Morning Check-in
                 </h2>
                 
-                <div className="grid grid-cols-2 gap-4 mb-6">
-                  <label className="relative border-2 border-dashed border-gray-300 rounded-xl h-36 flex flex-col items-center justify-center cursor-pointer hover:border-[#8ED26B] hover:bg-green-50/50 transition-colors overflow-hidden group">
-                    {selfie ? (
-                      <img src={selfie.preview} alt="Selfie" className="w-full h-full object-cover" />
-                    ) : (
-                      <>
-                        <Camera size={24} className="text-gray-300 mb-2 group-hover:text-[#5aaa3a]" />
-                        <span className="text-xs font-bold text-gray-500 group-hover:text-[#5aaa3a]">Take Selfie *</span>
-                      </>
-                    )}
-                    <input type="file" accept="image/*" capture="user" onChange={(e) => handleFileChange(e, setSelfie)} className="hidden" />
-                  </label>
-
-                  <label className="relative border-2 border-dashed border-gray-300 rounded-xl h-36 flex flex-col items-center justify-center cursor-pointer hover:border-[#8ED26B] hover:bg-green-50/50 transition-colors overflow-hidden group">
+                <div className="mb-6">
+                  <label className="relative border-2 border-dashed border-gray-300 rounded-xl h-44 flex flex-col items-center justify-center cursor-pointer hover:border-[#8ED26B] hover:bg-green-50/50 transition-colors overflow-hidden group">
                     {sitePhoto ? (
                       <img src={sitePhoto.preview} alt="Site" className="w-full h-full object-cover" />
                     ) : (
@@ -933,9 +836,9 @@ export default function CarpenterExecutionPage() {
 
                 <button 
                   onClick={handleStartDay} 
-                  disabled={submitting || !selfie || !sitePhoto} 
+                  disabled={submitting || !sitePhoto} 
                   className="w-full py-4 text-white rounded-xl text-sm font-black flex justify-center items-center gap-2 shadow-md disabled:opacity-50 transition-all"
-                  style={{ backgroundColor: (selfie && sitePhoto) ? '#8ED26B' : '#9ca3af' }}
+                  style={{ backgroundColor: sitePhoto ? '#8ED26B' : '#9ca3af' }}
                 >
                   {submitting ? <Loader2 className="animate-spin" /> : <Clock size={18} />} Start Day
                 </button>
@@ -1256,85 +1159,6 @@ export default function CarpenterExecutionPage() {
         </div>
       )}
 
-      {/* ── END-OF-SHIFT ATTENDANCE SELFIE (mandatory) ── */}
-      {endSelfieModalOpen && (
-        <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-sm flex items-center justify-center px-4">
-          <div className="bg-white rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
-            <div className="p-5 sm:p-6">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-base sm:text-lg font-black text-gray-900 flex items-center gap-2">
-                  <Camera size={20} className="text-[#8ED26B]" /> Selfie Required
-                </h3>
-                <button
-                  onClick={closeEndSelfieModal}
-                  disabled={uploadingEndSelfie}
-                  className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 disabled:opacity-40"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-              <p className="text-sm text-gray-500 mb-4">
-                A selfie is mandatory to check out. {showSignOff && ' This will also submit your final project sign-offs.'}
-              </p>
-
-              <input
-                ref={endSelfieInputRef}
-                type="file"
-                accept="image/*"
-                capture="user"
-                onChange={handleEndSelfieFileChange}
-                className="hidden"
-                id="carpenter-end-selfie-input"
-              />
-
-              {!endSelfiePreview ? (
-                <label
-                  htmlFor="carpenter-end-selfie-input"
-                  className="flex flex-col items-center justify-center gap-2 w-full h-44 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer transition-colors"
-                >
-                  <Camera size={32} className="text-gray-300" />
-                  <span className="text-sm font-bold text-gray-500">Tap to take a selfie</span>
-                </label>
-              ) : (
-                <div className="relative w-full h-44 rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
-                  <img src={endSelfiePreview} alt="Selfie preview" className="w-full h-full object-cover" />
-                  <button
-                    onClick={retakeEndSelfie}
-                    disabled={uploadingEndSelfie}
-                    className="absolute bottom-2 right-2 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold text-gray-700 bg-white/90 border border-gray-200 shadow-sm hover:bg-white transition-colors disabled:opacity-50"
-                  >
-                    <RotateCcw size={13} /> Retake
-                  </button>
-                </div>
-              )}
-
-              {endSelfieError && (
-                <p className="text-xs font-semibold text-red-500 mt-3 flex items-center gap-1.5">
-                  <AlertTriangle size={14} className="shrink-0" /> {endSelfieError}
-                </p>
-              )}
-            </div>
-            <div className="border-t border-gray-100 px-5 sm:px-6 py-4 flex gap-3 bg-gray-50">
-              <button
-                onClick={closeEndSelfieModal}
-                disabled={uploadingEndSelfie}
-                className="flex-1 px-4 py-3 rounded-xl border border-gray-200 text-gray-600 text-sm font-bold hover:bg-gray-100 transition-colors bg-white disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmEndSelfieAndEndDay}
-                disabled={uploadingEndSelfie || !endSelfieFile}
-                className="flex-1 px-4 py-3 rounded-xl text-white text-sm font-bold shadow-sm transition-all disabled:opacity-60 flex items-center justify-center gap-2"
-                style={{ backgroundColor: '#8ED26B' }}
-              >
-                {uploadingEndSelfie ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                {uploadingEndSelfie ? 'Processing...' : showSignOff ? 'Submit & Finish' : 'Confirm & End Shift'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Alert Modal */}
       {alertPrompt && (

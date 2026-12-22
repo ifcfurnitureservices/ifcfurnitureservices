@@ -28,6 +28,20 @@ import {
   Camera,
   RefreshCw
 } from 'lucide-react';
+import RejectionDetailsCard from '@/app/components/RejectionDetailsCard';
+import {
+  REJECT_REASONS,
+  POSTPONED_REASON,
+  DOOR_LOCKED_REASON,
+  REJECTED_ORDER_STATUS,
+  REJECTION_DETAIL_COLUMNS,
+  buildRejectionSummary,
+  isoToDDMMYYYY,
+  type RejectCategory,
+} from '@/app/utils/rejection';
+
+const toLocalIso = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export default function JobDetailPage() {
   const supabase = createClient();
@@ -43,19 +57,24 @@ export default function JobDetailPage() {
   const [submitting, setSubmitting] = useState(false);
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectCategory, setRejectCategory] = useState<RejectCategory | ''>('');
+  const [rejectNotes, setRejectNotes] = useState('');
+  const [postponedDate, setPostponedDate] = useState('');
+  const [minPostponeDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return toLocalIso(d);
+  });
+  const [premisesFile, setPremisesFile] = useState<File | null>(null);
+  const [premisesPreview, setPremisesPreview] = useState<string | null>(null);
+  const premisesInputRef = useRef<HTMLInputElement | null>(null);
+  const postponeDateRef = useRef<HTMLInputElement | null>(null);
   const [actionError, setActionError] = useState('');
 
   // ── Journey Modal ──
   const [journeyModalOpen, setJourneyModalOpen] = useState(false);
   const redirectTimer = useRef<NodeJS.Timeout | null>(null);
 
-  // ── Accept Selfie Modal (mandatory before a job can actually be accepted) ──
-  const [selfieModalOpen, setSelfieModalOpen] = useState(false);
-  const [selfiePreview, setSelfiePreview] = useState<string | null>(null);
-  const [selfieFile, setSelfieFile] = useState<File | null>(null);
-  const [selfieError, setSelfieError] = useState('');
-  const [uploadingSelfie, setUploadingSelfie] = useState(false);
-  const selfieInputRef = useRef<HTMLInputElement | null>(null);
 
   // Cleanup redirect timer on unmount
   useEffect(() => {
@@ -98,74 +117,16 @@ export default function JobDetailPage() {
     }
   }, [order, orderId, router]);
 
-  // ── Step 1: Accept Job button no longer accepts directly — it just opens
-  // the mandatory selfie capture modal. Nothing is written to the DB yet. ──
-  const openSelfieModal = () => {
-    setSelfieError('');
-    setSelfiePreview(null);
-    setSelfieFile(null);
-    setSelfieModalOpen(true);
-  };
-
-  const closeSelfieModal = () => {
-    // Backing out here means the job is simply NOT accepted — status stays
-    // pending, no DB writes happen, executor can try again later.
-    if (uploadingSelfie) return;
-    setSelfieModalOpen(false);
-    setSelfiePreview(null);
-    setSelfieFile(null);
-    setSelfieError('');
-  };
-
-  const handleSelfieFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setSelfieError('');
-    setSelfieFile(file);
-    const reader = new FileReader();
-    reader.onload = () => setSelfiePreview(reader.result as string);
-    reader.readAsDataURL(file);
-  };
-
-  const retakeSelfie = () => {
-    setSelfiePreview(null);
-    setSelfieFile(null);
-    setSelfieError('');
-    if (selfieInputRef.current) selfieInputRef.current.value = '';
-  };
-
-  // ── Step 2: only once a selfie is captured & uploaded do we actually
-  // accept the job, start travel time, and redirect. This is the ONLY path
-  // that can move the job out of "pending". ──
-  const confirmSelfieAndAccept = async () => {
-    if (!selfieFile) {
-      setSelfieError('Please take a selfie to continue — it is required to accept this job.');
-      return;
-    }
-
-    setUploadingSelfie(true);
-    setSelfieError('');
+  // ── Accept Job: accept, start travel time, go to the execution screen.
+  // (No selfie needed any more.) ──
+  const acceptJob = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    setActionError('');
     const now = new Date();
 
     try {
-      // 1. Upload selfie to storage
-      const ext = selfieFile.name.split('.').pop() || 'jpg';
-      const path = `${orderId}/attendance-selfies/accept-${now.getTime()}.${ext}`;
-
-      const { error: uploadErr } = await supabase.storage
-        .from('job-proofs')
-        .upload(path, selfieFile, { upsert: true });
-
-      if (uploadErr) {
-        setSelfieError(`Selfie upload failed: ${uploadErr.message}`);
-        setUploadingSelfie(false);
-        return;
-      }
-
-      const { data: urlData } = supabase.storage.from('job-proofs').getPublicUrl(path);
-      const selfieUrl = urlData?.publicUrl || null;
-
-      // 2. Mark accepted and set 'in_progress' — only now
+      // 1. Mark accepted and set 'in_progress'
       const { error: sErr } = await supabase
         .from('orders')
         .update({
@@ -177,66 +138,188 @@ export default function JobDetailPage() {
 
       if (sErr) {
         console.error('Error accepting job:', sErr);
-        setSelfieError(`Could not accept the job: ${sErr.message}`);
-        setUploadingSelfie(false);
+        setActionError(`Could not accept the job: ${sErr.message}`);
+        setSubmitting(false);
         return;
       }
 
-      // 3. Trigger travel start + store the accept selfie against job_execution
+      // 2. Start travel time against job_execution
       const { error: iErr } = await supabase.from('job_execution').insert({
         order_id: orderId,
         travel_start_time: now.toISOString(),
-        accept_selfie_url: selfieUrl
       });
 
       if (iErr && iErr.code === '23505') {
-        // if unique constraint violation, just update existing
+        // Row already exists — just update it
         await supabase
           .from('job_execution')
-          .update({ travel_start_time: now.toISOString(), accept_selfie_url: selfieUrl })
+          .update({ travel_start_time: now.toISOString() })
           .eq('order_id', orderId);
       }
 
-      // 4. Close selfie modal, trigger journey animation, redirect
-      setUploadingSelfie(false);
-      setSelfieModalOpen(false);
-      setSelfiePreview(null);
-      setSelfieFile(null);
+      // 3. Journey animation, then redirect
+      setSubmitting(false);
       setJourneyModalOpen(true);
       redirectTimer.current = setTimeout(() => {
         router.push(`/my-orders/${orderId}/execute`);
       }, 2800);
-    } catch (err: any) {
-      console.error('Error during selfie accept flow:', err);
-      setSelfieError('Something went wrong while accepting the job. Please try again.');
-      setUploadingSelfie(false);
+    } catch (err) {
+      console.error('Error accepting job:', err);
+      setActionError('Something went wrong while accepting the job. Please try again.');
+      setSubmitting(false);
     }
   };
 
+  const resetRejectForm = () => {
+    setRejectCategory('');
+    setRejectReason('');
+    setRejectNotes('');
+    setPostponedDate('');
+    setPremisesFile(null);
+    if (premisesPreview) URL.revokeObjectURL(premisesPreview);
+    setPremisesPreview(null);
+    setActionError('');
+  };
+
+  const closeRejectModal = () => {
+    if (submitting) return;
+    setRejectModalOpen(false);
+    resetRejectForm();
+  };
+
+  const chooseRejectCategory = (cat: RejectCategory) => {
+    if (cat === rejectCategory) return;
+    setRejectCategory(cat);
+    setRejectReason('');
+    setPostponedDate('');
+    setPremisesFile(null);
+    if (premisesPreview) URL.revokeObjectURL(premisesPreview);
+    setPremisesPreview(null);
+    setActionError('');
+  };
+
+  const chooseRejectReason = (reason: string) => {
+    setRejectReason(reason);
+    setActionError('');
+    if (reason === POSTPONED_REASON) {
+      // Open the calendar straight away so the executor can pick the customer's new date
+      setTimeout(() => {
+        const el = postponeDateRef.current;
+        if (!el) return;
+        el.focus();
+        try { el.showPicker?.(); } catch { /* some browsers block showPicker — focus is enough */ }
+      }, 50);
+    }
+    if (reason === DOOR_LOCKED_REASON && !premisesFile) {
+      setTimeout(() => premisesInputRef.current?.click(), 50);
+    }
+  };
+
+  const handlePremisesFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setActionError('Please take or choose a photo of the premises.');
+      return;
+    }
+    if (premisesPreview) URL.revokeObjectURL(premisesPreview);
+    setPremisesFile(file);
+    setPremisesPreview(URL.createObjectURL(file));
+    setActionError('');
+  };
+
   const handleReject = async () => {
-    if (!rejectReason.trim()) {
-      setActionError('A reason is required to reject this job.');
+    if (!rejectCategory) {
+      setActionError('Choose whether this is an Internal Issue or a Customer Issue.');
+      return;
+    }
+    if (!rejectReason) {
+      setActionError('Select a reason for rejecting this job.');
+      return;
+    }
+    if (rejectReason === POSTPONED_REASON && !postponedDate) {
+      setActionError('Pick the next date the customer has given.');
+      return;
+    }
+    if (rejectReason === DOOR_LOCKED_REASON && !premisesFile) {
+      setActionError('Take a photo of the locked premises to continue.');
       return;
     }
 
     setSubmitting(true);
     setActionError('');
 
-    const { error } = await supabase
+    // Upload the premises photo (Door locked)
+    let premisesUrl: string | null = null;
+    if (rejectReason === DOOR_LOCKED_REASON && premisesFile) {
+      const ext = premisesFile.name.split('.').pop() || 'jpg';
+      const path = `${orderId}/premises/door-locked-${Date.now()}.${ext}`;
+      const { error: uploadErr } = await supabase.storage
+        .from('job-proofs')
+        .upload(path, premisesFile, { upsert: true });
+      if (uploadErr) {
+        setActionError(`Premises photo upload failed: ${uploadErr.message}`);
+        setSubmitting(false);
+        return;
+      }
+      premisesUrl = supabase.storage.from('job-proofs').getPublicUrl(path).data?.publicUrl || null;
+    }
+
+    const rescheduledDate = rejectReason === POSTPONED_REASON ? postponedDate : null;
+    const notes = rejectNotes.trim() || null;
+    const nowIso = new Date().toISOString();
+
+    const basePayload = {
+      executive_response: 'rejected',
+      status: REJECTED_ORDER_STATUS, // → shows under "Failed Jobs"
+      rejection_reason: buildRejectionSummary({
+        category: rejectCategory,
+        reason: rejectReason,
+        rescheduledDate,
+        premisesImageUrl: premisesUrl,
+        notes,
+      }),
+      responded_at: nowIso,
+    };
+    const detailPayload = {
+      reject_category: rejectCategory,
+      reject_reason: rejectReason,
+      rescheduled_date: rescheduledDate,
+      premises_image_url: premisesUrl,
+      reject_notes: notes,
+      rejected_at: nowIso,
+    };
+
+    let { error } = await supabase
       .from('orders')
-      .update({
-        executive_response: 'rejected',
-        rejection_reason: rejectReason.trim(),
-        responded_at: new Date().toISOString()
-      })
+      .update({ ...basePayload, ...detailPayload })
       .eq('id', orderId);
+
+    // The detail columns come from supabase/migrations/…_order_rejection_details.sql.
+    // If that hasn't been run yet, still save the rejection (the summary in
+    // rejection_reason carries every detail and the admin panel can read it).
+    let payload: Record<string, unknown> = { ...basePayload, ...detailPayload };
+    for (let attempt = 0; error && attempt < 2; attempt++) {
+      const missingColumns = error.code === 'PGRST204' || REJECTION_DETAIL_COLUMNS.some(c => error?.message?.includes(c));
+      // 23514 = check constraint: the database doesn't allow status 'failed' yet.
+      // executive_response = 'rejected' still puts the job under Failed Jobs.
+      const statusNotAllowed = error.code === '23514' && 'status' in payload;
+      if (!missingColumns && !statusNotAllowed) break;
+
+      console.warn('Saving rejection without some fields — run the order_rejection_details migration.', error.message);
+      payload = { ...payload };
+      if (missingColumns) REJECTION_DETAIL_COLUMNS.forEach(c => delete payload[c]);
+      if (statusNotAllowed) delete payload.status;
+      ({ error } = await supabase.from('orders').update(payload).eq('id', orderId));
+    }
 
     if (error) {
       console.error('Error rejecting job:', error);
       setActionError(`Could not reject the job: ${error.message}`);
     } else {
       setRejectModalOpen(false);
-      setRejectReason('');
+      resetRejectForm();
       await fetchOrder();
     }
     setSubmitting(false);
@@ -529,14 +612,7 @@ export default function JobDetailPage() {
             )}
 
             {/* Rejection reason */}
-            {isRejected && order.rejection_reason && (
-              <section className="bg-red-50/50 rounded-2xl border border-red-100 p-4 sm:p-5">
-                <h2 className="text-[11px] sm:text-xs font-bold text-red-600 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                  <XCircle size={14} /> Your Rejection Reason
-                </h2>
-                <p className="text-sm font-medium text-gray-700 leading-relaxed">{order.rejection_reason}</p>
-              </section>
-            )}
+            {isRejected && <RejectionDetailsCard order={order} title="Your Rejection Details" />}
 
           </div>
         </div>
@@ -557,16 +633,16 @@ export default function JobDetailPage() {
         {isPending && !isCompleted && (
           <section className="fixed sm:sticky bottom-0 sm:bottom-4 left-0 md:left-auto right-0 mt-auto bg-white/95 backdrop-blur-xl border-t sm:border border-gray-200 sm:rounded-2xl p-3 sm:p-4 shadow-lg grid grid-cols-2 gap-2.5 sm:gap-3 max-w-3xl sm:mx-auto w-full z-10">
             <button
-              onClick={openSelfieModal}
+              onClick={acceptJob}
               disabled={submitting}
               className="flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-3 sm:py-3.5 rounded-xl text-xs sm:text-sm font-bold text-white shadow-sm transition-all disabled:opacity-60 active:scale-[0.98]"
               style={{ backgroundColor: '#8ED26B' }}
             >
-              <CheckCircle2 size={18} className="shrink-0" />
-              <span className="truncate">Accept Job</span>
+              {submitting && !rejectModalOpen ? <Loader2 size={18} className="shrink-0 animate-spin" /> : <CheckCircle2 size={18} className="shrink-0" />}
+              <span className="truncate">{submitting && !rejectModalOpen ? 'Accepting...' : 'Accept Job'}</span>
             </button>
             <button
-              onClick={() => { setRejectModalOpen(true); setActionError(''); }}
+              onClick={() => { resetRejectForm(); setRejectModalOpen(true); }}
               disabled={submitting}
               className="flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-3 sm:py-3.5 rounded-xl text-xs sm:text-sm font-bold text-red-600 bg-red-50 border border-red-100 hover:bg-red-100 transition-all disabled:opacity-60 active:scale-[0.98]"
             >
@@ -595,36 +671,173 @@ export default function JobDetailPage() {
 
       {/* ================================= REJECT MODAL ================================= */}
       {rejectModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center px-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 sm:p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base sm:text-lg font-black text-gray-900">Reject This Job</h3>
-              <button
-                onClick={() => { setRejectModalOpen(false); setRejectReason(''); setActionError(''); }}
-                className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400"
-              >
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-end sm:items-center justify-center sm:px-4"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) closeRejectModal(); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') closeRejectModal(); }}
+        >
+          <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-xl max-w-lg w-full max-h-[92vh] flex flex-col" role="dialog" aria-modal="true" tabIndex={-1} autoFocus>
+            {/* Header */}
+            <div className="flex items-start justify-between gap-3 px-5 sm:px-6 pt-5 pb-4 border-b border-gray-100">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                  <XCircle size={20} />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-gray-900">Reject This Job</h3>
+                  <p className="text-xs sm:text-sm text-gray-500">Pick the issue type and reason. The admin team will see it.</p>
+                </div>
+              </div>
+              <button onClick={closeRejectModal} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400" aria-label="Close">
                 <X size={18} />
               </button>
             </div>
-            <p className="text-sm text-gray-500 mb-4">
-              Please provide a reason. This will be visible to the admin team.
-            </p>
-            <textarea
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              rows={4}
-              placeholder="e.g. Outside my service area, scheduling conflict..."
-              className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-red-100 focus:border-red-300 resize-none"
-            />
-            {actionError && (
-              <p className="text-xs font-semibold text-red-500 mt-2 flex items-center gap-1.5">
-                <AlertTriangle size={14} className="shrink-0" /> {actionError}
-              </p>
-            )}
-            <div className="flex gap-3 mt-5">
+
+            <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
+              {/* Step 1 — Category */}
+              <div>
+                <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">1. Issue Type</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(Object.keys(REJECT_REASONS) as RejectCategory[]).map((cat) => {
+                    const active = rejectCategory === cat;
+                    const Icon = cat === 'Internal Issue' ? Briefcase : Phone;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => chooseRejectCategory(cat)}
+                        className={`flex items-center gap-2.5 rounded-xl border-2 px-3.5 py-3 text-left transition-all ${
+                          active ? 'border-red-400 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
+                        }`}
+                      >
+                        <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${active ? 'bg-red-100' : 'bg-gray-100'}`}>
+                          <Icon size={16} />
+                        </span>
+                        <span className="text-sm font-bold leading-tight">{cat}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Step 2 — Reason */}
+              {rejectCategory && (
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">2. Reason</p>
+                  <div className="space-y-2">
+                    {REJECT_REASONS[rejectCategory].map((reason) => {
+                      const active = rejectReason === reason;
+                      return (
+                        <div key={reason}>
+                          <label
+                            className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 cursor-pointer transition-all ${
+                              active ? 'border-red-300 bg-red-50/60' : 'border-gray-200 hover:bg-gray-50'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="reject-reason"
+                              checked={active}
+                              onChange={() => chooseRejectReason(reason)}
+                              className="w-4 h-4 accent-red-600 shrink-0"
+                            />
+                            <span className={`text-sm font-semibold flex-1 ${active ? 'text-red-700' : 'text-gray-700'}`}>{reason}</span>
+                            {reason === POSTPONED_REASON && <Calendar size={15} className="text-gray-400 shrink-0" />}
+                            {reason === DOOR_LOCKED_REASON && <Camera size={15} className="text-gray-400 shrink-0" />}
+                          </label>
+
+                          {/* Customer postponed → next date */}
+                          {active && reason === POSTPONED_REASON && (
+                            <div className="mt-2 ml-7 rounded-xl border border-gray-200 bg-gray-50 p-3">
+                              <label className="text-xs font-bold text-gray-600 block mb-1.5">Next date given by customer *</label>
+                              <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-lg px-3 py-2 focus-within:ring-2 focus-within:ring-red-100 focus-within:border-red-300">
+                                <Calendar size={16} className="text-gray-400 shrink-0" />
+                                <input
+                                  ref={postponeDateRef}
+                                  type="date"
+                                  min={minPostponeDate}
+                                  value={postponedDate}
+                                  onChange={(e) => { setPostponedDate(e.target.value); setActionError(''); }}
+                                  onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch { /* ignore */ } }}
+                                  className="w-full bg-transparent text-sm font-semibold text-gray-800 outline-none"
+                                />
+                              </div>
+                              {postponedDate && (
+                                <p className="text-[11px] font-semibold text-gray-500 mt-1.5">Rescheduled to <span className="text-gray-800 font-bold">{isoToDDMMYYYY(postponedDate)}</span></p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Door locked → premises photo */}
+                          {active && reason === DOOR_LOCKED_REASON && (
+                            <div className="mt-2 ml-7 rounded-xl border border-gray-200 bg-gray-50 p-3">
+                              <p className="text-xs font-bold text-gray-600 mb-2">Premises photo *</p>
+                              {premisesPreview ? (
+                                <div className="relative">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img src={premisesPreview} alt="Premises" className="w-full max-h-52 object-cover rounded-lg border border-gray-200" />
+                                  <button
+                                    type="button"
+                                    onClick={() => premisesInputRef.current?.click()}
+                                    className="absolute bottom-2 right-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/95 text-xs font-bold text-gray-700 shadow border border-gray-200"
+                                  >
+                                    <RefreshCw size={13} /> Retake
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => premisesInputRef.current?.click()}
+                                  className="w-full flex flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-gray-300 bg-white py-6 text-gray-500 hover:border-red-300 hover:text-red-600 transition-colors"
+                                >
+                                  <Camera size={22} />
+                                  <span className="text-xs font-bold">Take Premises Photo</span>
+                                </button>
+                              )}
+                              <input
+                                ref={premisesInputRef}
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                onChange={handlePremisesFile}
+                                className="hidden"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Optional notes */}
+              {rejectReason && (
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-gray-400 mb-2">3. Notes <span className="normal-case font-semibold">(optional)</span></p>
+                  <textarea
+                    value={rejectNotes}
+                    onChange={(e) => setRejectNotes(e.target.value)}
+                    rows={3}
+                    placeholder="Anything the admin team should know..."
+                    className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-red-100 focus:border-red-300 resize-none"
+                  />
+                </div>
+              )}
+
+              {actionError && (
+                <p className="text-xs font-semibold text-red-500 flex items-center gap-1.5">
+                  <AlertTriangle size={14} className="shrink-0" /> {actionError}
+                </p>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex gap-3 px-5 sm:px-6 py-4 border-t border-gray-100">
               <button
-                onClick={() => { setRejectModalOpen(false); setRejectReason(''); setActionError(''); }}
-                className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 transition-colors"
+                onClick={closeRejectModal}
+                disabled={submitting}
+                className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 transition-colors disabled:opacity-60"
               >
                 Cancel
               </button>
@@ -635,85 +848,6 @@ export default function JobDetailPage() {
               >
                 {submitting ? <Loader2 size={16} className="animate-spin" /> : null}
                 Confirm Reject
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ================================= ACCEPT SELFIE MODAL (mandatory) ================================= */}
-      {selfieModalOpen && (
-        <div className="fixed inset-0 z-[65] bg-black/50 backdrop-blur-sm flex items-center justify-center px-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 sm:p-6">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-base sm:text-lg font-black text-gray-900 flex items-center gap-2">
-                <Camera size={20} className="text-[#8ED26B]" /> Selfie Required
-              </h3>
-              <button
-                onClick={closeSelfieModal}
-                disabled={uploadingSelfie}
-                className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 disabled:opacity-40"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <p className="text-sm text-gray-500 mb-4">
-              A selfie is mandatory to accept this job. You won't be able to continue to the execution screen without it.
-            </p>
-
-            <input
-              ref={selfieInputRef}
-              type="file"
-              accept="image/*"
-              capture="user"
-              onChange={handleSelfieFileChange}
-              className="hidden"
-              id="accept-selfie-input"
-            />
-
-            {!selfiePreview ? (
-              <label
-                htmlFor="accept-selfie-input"
-                className="flex flex-col items-center justify-center gap-2 w-full h-48 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer transition-colors"
-              >
-                <Camera size={32} className="text-gray-300" />
-                <span className="text-sm font-bold text-gray-500">Tap to take a selfie</span>
-              </label>
-            ) : (
-              <div className="relative w-full h-48 rounded-xl overflow-hidden border border-gray-200 bg-gray-50">
-                <img src={selfiePreview} alt="Selfie preview" className="w-full h-full object-cover" />
-                <button
-                  onClick={retakeSelfie}
-                  disabled={uploadingSelfie}
-                  className="absolute bottom-2 right-2 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold text-gray-700 bg-white/90 border border-gray-200 shadow-sm hover:bg-white transition-colors disabled:opacity-50"
-                >
-                  <RefreshCw size={13} /> Retake
-                </button>
-              </div>
-            )}
-
-            {selfieError && (
-              <p className="text-xs font-semibold text-red-500 mt-3 flex items-center gap-1.5">
-                <AlertTriangle size={14} className="shrink-0" /> {selfieError}
-              </p>
-            )}
-
-            <div className="flex gap-3 mt-5">
-              <button
-                onClick={closeSelfieModal}
-                disabled={uploadingSelfie}
-                className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-gray-600 bg-gray-50 border border-gray-200 hover:bg-gray-100 transition-colors disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmSelfieAndAccept}
-                disabled={uploadingSelfie || !selfieFile}
-                className="flex-1 px-4 py-3 rounded-xl text-sm font-bold text-white shadow-sm transition-all disabled:opacity-60 flex items-center justify-center gap-2"
-                style={{ backgroundColor: '#8ED26B' }}
-              >
-                {uploadingSelfie ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                {uploadingSelfie ? 'Accepting...' : 'Confirm & Accept'}
               </button>
             </div>
           </div>

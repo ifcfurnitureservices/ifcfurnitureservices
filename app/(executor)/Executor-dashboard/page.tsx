@@ -19,6 +19,7 @@ import {
   Zap,
   PieChart
 } from 'lucide-react';
+import { effectiveOrderStatus } from '@/app/utils/rejection';
 import PageHeader from '@/app/components/portal/PageHeader';
 
 // ── Palette used for the Service Type Distribution bars ──
@@ -92,7 +93,8 @@ export default function ExecutorOrdersPage() {
 
     // Combine the results
     const combined = [
-      ...(ordersRes.data || []),
+      // Executor-rejected jobs count as Failed (older rows only have executive_response = 'rejected')
+      ...(ordersRes.data || []).map(o => ({ ...o, status: effectiveOrderStatus(o) })),
       ...(modularRes.data || []).map(p => ({
         ...p,
         service_type: 'Modular Installation', // Tag modular projects for the pie chart

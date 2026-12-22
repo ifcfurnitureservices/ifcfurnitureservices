@@ -43,6 +43,10 @@ import {
 } from 'lucide-react';
 import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
 import PageHeader from '@/app/components/portal/PageHeader';
+import RejectionDetailsCard from '@/app/components/RejectionDetailsCard';
+import { isRejectedOrder } from '@/app/utils/rejection';
+import ComplaintDetailsCard from '@/app/components/ComplaintDetailsCard';
+import { isComplaintOrder } from '@/app/utils/complaint';
 
 /* ─── Utilities ────────────────────────────────────────────────────────────── */
 const fmtHuman = (ms: number) => {
@@ -91,7 +95,7 @@ type OrderRow = {
   sku?: string; quantity?: number; product_link?: string; scheduled_date?: string; scheduled_time?: string;
   schedule_status?: string; status?: string; address?: string; city?: string; state?: string; pincode?: string;
   landmark?: string; location_details?: string; executive_response?: string | null; rejection_reason?: string | null;
-  responded_at?: string | null; status_reason?: string | null; status_updated_at?: string | null; invoice_no?: string; invoice_date?: string; [key: string]: any;
+  responded_at?: string | null; job_outcome?: string | null; status_reason?: string | null; status_updated_at?: string | null; invoice_no?: string; invoice_date?: string; [key: string]: any;
 };
 type ExecRow = { order_id: string; travel_start_time?: string; travel_end_time?: string; travel_duration_ms?: number; start_time?: string; end_time?: string; total_paused_ms?: number; actual_worked_ms?: number; execution_notes?: string; progress_updates?: string[]; before_photos?: string[]; after_photos?: string[]; signature_url?: string; signature_latitude?: number; signature_longitude?: number; signature_timestamp?: string;[key: string]: any; };
 
@@ -100,7 +104,7 @@ const statusStyles = (status?: string) => {
   const s = (status || '').toLowerCase();
   if (s.includes('complete') || s.includes('done')) return 'bg-green-50 text-green-700 border-green-200';
   if (s.includes('progress') || s.includes('working') || s.includes('started')) return 'bg-blue-50 text-blue-700 border-blue-200';
-  if (s.includes('cancel') || s.includes('reject')) return 'bg-red-50 text-red-700 border-red-200';
+  if (s.includes('cancel') || s.includes('reject') || s.includes('fail')) return 'bg-red-50 text-red-700 border-red-200';
   if (s.includes('travel') || s.includes('reach')) return 'bg-amber-50 text-amber-700 border-amber-200';
   return 'bg-gray-100 text-gray-600 border-gray-200';
 };
@@ -432,7 +436,7 @@ export default function ExecutionReportsPage() {
 
   /* ── Header Stat Counts ── */
   const counts = useMemo(() => {
-    const stats = { scheduled: 0, unscheduled: 0, accepted: 0, ongoing: 0, completed: 0 };
+    const stats = { scheduled: 0, unscheduled: 0, accepted: 0, ongoing: 0, completed: 0, failed: 0 };
     orders.forEach((o) => {
       const isScheduled = o.schedule_status === 'scheduled' || !!o.scheduled_date;
       if (isScheduled) stats.scheduled++; else stats.unscheduled++;
@@ -440,6 +444,7 @@ export default function ExecutionReportsPage() {
       if (s === 'accepted') stats.accepted++;
       if (s.includes('progress') || s === 'ongoing' || s.includes('started') || s.includes('travel') || s.includes('reach')) stats.ongoing++;
       if (s.includes('complete') || s.includes('done')) stats.completed++;
+      if (isRejectedOrder(o)) stats.failed++;
     });
     return stats;
   }, [orders]);
@@ -450,6 +455,7 @@ export default function ExecutionReportsPage() {
     { id: 'accepted', label: 'Accepted', count: counts.accepted, from: '#34d399', to: '#059669', icon: CheckCircle2, tint: '#ecfdf5' },
     { id: 'ongoing', label: 'Ongoing', count: counts.ongoing, from: '#a78bfa', to: '#6366f1', icon: Activity, tint: '#eef2ff' },
     { id: 'completed', label: 'Completed', count: counts.completed, from: '#475569', to: '#0f172a', icon: ShieldCheck, tint: '#f8fafc' },
+    { id: 'failed', label: 'Failed / Rejected', count: counts.failed, from: '#f87171', to: '#dc2626', icon: ThumbsDown, tint: '#fef2f2' },
   ];
 
   const activeOrder = activeId ? orders.find(o => o.id === activeId) || null : null;
@@ -680,7 +686,7 @@ export default function ExecutionReportsPage() {
 
        <main className="max-w-[96rem] mx-auto pb-8 space-y-6 min-w-0">
         {/* Dashboard Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-4">
           {statCards.map((stat) => {
             const Icon = stat.icon;
             const pct = total > 0 ? Math.round((stat.count / total) * 100) : 0;
@@ -771,6 +777,9 @@ export default function ExecutionReportsPage() {
                       <span className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider border ${statusStyles(order.status)}`}>
                         {order.status || 'Pending'}
                       </span>
+                      {isComplaintOrder(order) && (
+                        <span className="shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider border bg-amber-50 text-amber-700 border-amber-200">Complaint</span>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs border-t border-gray-100 pt-3">
@@ -854,6 +863,9 @@ export default function ExecutionReportsPage() {
                           <span className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider border inline-block whitespace-nowrap ${statusStyles(order.status)}`}>
                             {order.status || 'Pending'}
                           </span>
+                          {isComplaintOrder(order) && (
+                            <span className="ml-1 px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider border inline-block whitespace-nowrap bg-amber-50 text-amber-700 border-amber-200">Complaint</span>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <span className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider border inline-block whitespace-nowrap ${responseStyles(order.executive_response)}`}>
@@ -925,6 +937,7 @@ export default function ExecutionReportsPage() {
                           <option value="in_progress">In Progress</option>
                           <option value="completed">Completed</option>
                           <option value="cancelled">Cancelled</option>
+                          <option value="failed">Failed (Rejected)</option>
                         </select>
                       </div>
                     </div>
@@ -956,6 +969,14 @@ export default function ExecutionReportsPage() {
                         </p>
                       </div>
                     </div>
+                  )}
+
+                  {/* Job closed with a complaint (Product Issue + photos) */}
+                  {isComplaintOrder(activeOrder) && <ComplaintDetailsCard order={activeOrder} title="Executor Complaint" />}
+
+                  {/* Executor's rejection (category, reason, new date, premises photo) */}
+                  {activeOrder.executive_response === 'rejected' && (
+                    <RejectionDetailsCard order={activeOrder} title="Executor Rejection Details" />
                   )}
 
                   {/* Executive Response Manage Block (manual admin override) */}
@@ -1282,6 +1303,9 @@ export default function ExecutionReportsPage() {
                     </div>
                   )}
 
+                  {/* READ ONLY Complaint (job closed with a Product Issue) */}
+                  {isComplaintOrder(activeOrder) && <ComplaintDetailsCard order={activeOrder} title="Executor Complaint" />}
+
                   {/* READ ONLY Executive Response (bottom of status section) */}
                   <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
                     <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
@@ -1295,10 +1319,9 @@ export default function ExecutionReportsPage() {
                         <span className="text-[11px] text-gray-400">Responded on {fmtDateTime(new Date(activeOrder.responded_at))}</span>
                       )}
                     </div>
-                    {activeOrder.executive_response === 'rejected' && activeOrder.rejection_reason && (
+                    {activeOrder.executive_response === 'rejected' && (
                       <div className="mt-3 pt-3 border-t border-gray-100">
-                        <p className="text-[10px] font-bold text-gray-400 uppercase mb-1">Rejection Reason</p>
-                        <p className="text-sm text-gray-700">{activeOrder.rejection_reason}</p>
+                        <RejectionDetailsCard order={activeOrder} title="Rejection Details" bare />
                       </div>
                     )}
                   </div>
