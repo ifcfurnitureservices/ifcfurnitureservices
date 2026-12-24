@@ -8,8 +8,10 @@ import {
   Calendar, List, Check, Ban, Clock3, Filter,
   ChevronLeft, ChevronRight, ArrowUpDown,
   FileDown, ClipboardList, User, Eye, X, Star,
-  Camera, PenTool, Navigation, FileText, Activity, ExternalLink
+  Camera, PenTool, Navigation, FileText, Activity, ExternalLink, Download, Loader2
 } from 'lucide-react';
+import { buildOrderDetailsPdf } from '@/app/utils/orderDetailsPdf';
+import { downloadFromUrl, downloadAllFromUrls, saveBlob, safeFileName } from '@/app/utils/downloadFile';
 import ClientPageHeader from '@/app/components/client/ClientPageHeader';
 
 type StatusFilter = 'all' | 'pending' | 'in_progress' | 'completed' | 'cancelled';
@@ -61,6 +63,8 @@ export default function ClientReportsPage() {
   // Modal State
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
   const [selectedJobExecution, setSelectedJobExecution] = useState<any>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [loadingJob, setLoadingJob] = useState(false);
 
@@ -250,6 +254,82 @@ export default function ClientReportsPage() {
     const seconds = ((ms % 60000) / 1000).toFixed(0);
     return `${minutes}m ${seconds}s`;
   };
+
+  // --- Downloads (photos + PDF) ---
+  const orderFileBase = () => safeFileName(selectedOrder?.job_id || selectedOrder?.order_id || selectedOrder?.id);
+
+  const handleDownloadPdf = async () => {
+    if (!selectedOrder || pdfBusy) return;
+    setPdfBusy(true);
+    setPdfError('');
+    try {
+      const o = selectedOrder;
+      const ex = selectedJobExecution || {};
+      const statusLabel = (STATUS_BADGE[o.status]?.label || o.status || 'Pending').replace(/^[^A-Za-z]+/, '');
+      const location = ex.signature_latitude && ex.signature_longitude
+        ? `${Number(ex.signature_latitude).toFixed(5)}, ${Number(ex.signature_longitude).toFixed(5)}`
+        : '—';
+      const blob = await buildOrderDetailsPdf({
+        title: 'Order Details',
+        subtitle: o.job_id || o.order_id || '',
+        status: statusLabel,
+        sections: [
+          {
+            title: 'Customer & Location',
+            fields: [
+              { label: 'Customer', value: o.customer_name || 'N/A' },
+              { label: 'Phone', value: o.phone || '—' },
+              { label: 'Email', value: o.email || '—' },
+              { label: 'City / State / Pincode', value: [o.city, o.state, o.pincode].filter(Boolean).join(', ') || '—' },
+              { label: 'Address', value: o.address || 'No Address Provided' },
+              { label: 'Landmark', value: o.landmark || '—' },
+            ],
+          },
+          {
+            title: 'Product & Billing',
+            fields: [
+              { label: 'Invoice No', value: o.invoice_no || '—' },
+              { label: 'Invoice Date', value: o.invoice_date ? formatDate(o.invoice_date) : '—' },
+              { label: 'Product', value: o.product_name || '—' },
+              { label: 'SKU', value: o.sku || '—' },
+              { label: 'Service Type', value: o.type_of_service || '—' },
+              { label: 'Quantity', value: String(o.quantity || 1) },
+            ],
+          },
+          {
+            title: 'Execution Status',
+            fields: [
+              { label: 'Status', value: statusLabel },
+              { label: 'Customer Rating', value: ex.customer_rating ? `${ex.customer_rating}/5` : '—' },
+              { label: 'Started At', value: ex.start_time ? formatDate(ex.start_time) : '—' },
+              { label: 'Completed At', value: ex.end_time ? formatDate(ex.end_time) : '—' },
+              { label: 'Actual Work Time', value: formatDuration(ex.actual_worked_ms) },
+              { label: 'Travel Time', value: formatDuration(ex.travel_duration_ms) },
+              { label: 'Completion Location (lat, lng)', value: location },
+            ],
+            notes: [
+              { label: 'Customer Feedback', value: ex.customer_feedback || '' },
+              { label: 'Execution Notes', value: ex.execution_notes || '' },
+            ],
+          },
+        ],
+        photoGroups: [
+          { title: 'Before', urls: ex.before_photos || [] },
+          { title: 'After', urls: ex.after_photos || [] },
+          { title: 'Signature', urls: ex.signature_url ? [ex.signature_url] : [], contain: true },
+        ],
+      });
+      saveBlob(blob, `Order-${orderFileBase()}.pdf`);
+    } catch (err) {
+      console.error('PDF generation failed:', err);
+      setPdfError('Could not create the PDF. Please try again.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
+  const downloadGroup = (urls: string[] = [], label: string) =>
+    downloadAllFromUrls(urls.map((url, i) => ({ url, name: `${orderFileBase()}-${label}-${i + 1}` })));
 
   // --- Actions ---
   const handleViewOrder = async (order: any) => {
@@ -583,8 +663,8 @@ export default function ClientReportsPage() {
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
             
             {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-gray-50/50">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-gray-100 bg-gray-50/50">
+              <div className="flex items-center gap-3 min-w-0">
                 <div className="p-2 bg-[#f4fced] text-[#6ab84e] rounded-xl border border-[#8ED26B33]">
                   <FileText size={20} />
                 </div>
@@ -593,13 +673,29 @@ export default function ClientReportsPage() {
                   <p className="text-xs text-gray-500 font-mono mt-0.5">{selectedOrder.job_id}</p>
                 </div>
               </div>
-              <button 
-                onClick={() => setIsModalOpen(false)}
-                className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-full transition"
-              >
-                <X size={20} />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={handleDownloadPdf}
+                  disabled={pdfBusy || loadingJob}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#8ED26B] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition hover:brightness-95 disabled:opacity-60"
+                  title="Download all details and photos as PDF"
+                >
+                  {pdfBusy ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
+                  <span className="hidden sm:inline">{pdfBusy ? 'Preparing PDF…' : 'Download PDF'}</span>
+                  <span className="sm:hidden">PDF</span>
+                </button>
+                <button 
+                  onClick={() => { setIsModalOpen(false); setPdfError(''); }}
+                  aria-label="Close"
+                  className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-full transition"
+                >
+                  <X size={20} />
+                </button>
+              </div>
             </div>
+            {pdfError && (
+              <div className="mx-6 mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-600">{pdfError}</div>
+            )}
 
             {/* Modal Body */}
             <div className="flex-1 overflow-y-auto p-6 text-sm">
@@ -752,11 +848,34 @@ export default function ClientReportsPage() {
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     {/* Before Photos */}
                     <div className="space-y-2">
-                      <p className="text-sm font-semibold text-gray-700">Before ({selectedJobExecution.before_photos?.length || 0})</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-gray-700">Before ({selectedJobExecution.before_photos?.length || 0})</p>
+                        {selectedJobExecution.before_photos?.length > 0 && (
+                          <button
+                            onClick={() => downloadGroup(selectedJobExecution.before_photos, 'before')}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#4E9A2E] hover:underline"
+                          >
+                            <Download size={13} /> Download all
+                          </button>
+                        )}
+                      </div>
                       {selectedJobExecution.before_photos?.length > 0 ? (
                         <div className="flex gap-2 overflow-x-auto pb-2">
                           {selectedJobExecution.before_photos.map((url: string, i: number) => (
-                            <img key={i} src={url} alt="Before" className="h-24 w-24 object-cover rounded-xl border border-gray-200 flex-shrink-0 bg-gray-50" />
+                            <div key={i} className="relative h-24 w-24 flex-shrink-0 group">
+                              <a href={url} target="_blank" rel="noopener noreferrer" title="Open full size">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={url} alt="Before photo" className="h-24 w-24 object-cover rounded-xl border border-gray-200 bg-gray-50" />
+                              </a>
+                              <button
+                                onClick={() => downloadFromUrl(url, `${orderFileBase()}-before-${i + 1}`)}
+                                aria-label="Download photo"
+                                title="Download"
+                                className="absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-lg bg-white/95 text-gray-700 shadow border border-gray-200 hover:text-[#4E9A2E] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                              >
+                                <Download size={14} />
+                              </button>
+                            </div>
                           ))}
                         </div>
                       ) : (
@@ -766,11 +885,34 @@ export default function ClientReportsPage() {
 
                     {/* After Photos */}
                     <div className="space-y-2">
-                      <p className="text-sm font-semibold text-gray-700">After ({selectedJobExecution.after_photos?.length || 0})</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-gray-700">After ({selectedJobExecution.after_photos?.length || 0})</p>
+                        {selectedJobExecution.after_photos?.length > 0 && (
+                          <button
+                            onClick={() => downloadGroup(selectedJobExecution.after_photos, 'after')}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#4E9A2E] hover:underline"
+                          >
+                            <Download size={13} /> Download all
+                          </button>
+                        )}
+                      </div>
                       {selectedJobExecution.after_photos?.length > 0 ? (
                         <div className="flex gap-2 overflow-x-auto pb-2">
                           {selectedJobExecution.after_photos.map((url: string, i: number) => (
-                            <img key={i} src={url} alt="After" className="h-24 w-24 object-cover rounded-xl border border-gray-200 flex-shrink-0 bg-gray-50" />
+                            <div key={i} className="relative h-24 w-24 flex-shrink-0 group">
+                              <a href={url} target="_blank" rel="noopener noreferrer" title="Open full size">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={url} alt="After photo" className="h-24 w-24 object-cover rounded-xl border border-gray-200 bg-gray-50" />
+                              </a>
+                              <button
+                                onClick={() => downloadFromUrl(url, `${orderFileBase()}-after-${i + 1}`)}
+                                aria-label="Download photo"
+                                title="Download"
+                                className="absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-lg bg-white/95 text-gray-700 shadow border border-gray-200 hover:text-[#4E9A2E] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                              >
+                                <Download size={14} />
+                              </button>
+                            </div>
                           ))}
                         </div>
                       ) : (
@@ -780,8 +922,19 @@ export default function ClientReportsPage() {
 
                     {/* Signature */}
                     <div className="space-y-2">
-                      <p className="text-sm font-semibold text-gray-700 flex items-center gap-1.5"><PenTool size={14}/> Signature</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-gray-700 flex items-center gap-1.5"><PenTool size={14}/> Signature</p>
+                        {selectedJobExecution.signature_url && (
+                          <button
+                            onClick={() => downloadFromUrl(selectedJobExecution.signature_url, `${orderFileBase()}-signature`)}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#4E9A2E] hover:underline"
+                          >
+                            <Download size={13} /> Download
+                          </button>
+                        )}
+                      </div>
                       {selectedJobExecution.signature_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img src={selectedJobExecution.signature_url} alt="Signature" className="h-24 w-full object-contain bg-white rounded-xl border border-gray-200 p-2" />
                       ) : (
                         <div className="h-24 bg-gray-50 rounded-xl border border-dashed border-gray-200 flex items-center justify-center text-xs text-gray-400">Not signed</div>

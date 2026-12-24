@@ -39,14 +39,19 @@ import {
   ThumbsUp,
   ThumbsDown,
   AlertTriangle,
-  AlertCircle
+  AlertCircle,
+  Download,
+  FileDown
 } from 'lucide-react';
 import { UploadLimitNotice, useFileUploadGuard } from '@/app/components/FileUploadHelper';
 import PageHeader from '@/app/components/portal/PageHeader';
 import RejectionDetailsCard from '@/app/components/RejectionDetailsCard';
 import { isRejectedOrder } from '@/app/utils/rejection';
 import ComplaintDetailsCard from '@/app/components/ComplaintDetailsCard';
-import { isComplaintOrder } from '@/app/utils/complaint';
+import { isComplaintOrder, getComplaintDetails } from '@/app/utils/complaint';
+import { getRejectionDetails, isoToDDMMYYYY } from '@/app/utils/rejection';
+import { buildOrderDetailsPdf } from '@/app/utils/orderDetailsPdf';
+import { downloadFromUrl, downloadAllFromUrls, saveBlob, safeFileName } from '@/app/utils/downloadFile';
 
 /* ─── Utilities ────────────────────────────────────────────────────────────── */
 const fmtHuman = (ms: number) => {
@@ -177,6 +182,8 @@ export default function ExecutionReportsPage() {
 
   // Lightbox
   const [imgModal, setImgModal] = useState<{ open: boolean; src: string; label: string }>({ open: false, src: '', label: '' });
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
 
   // ────────────────────────────────────────────────────────
   // DRAFT STATE
@@ -587,6 +594,110 @@ export default function ExecutionReportsPage() {
     totalJobMs = tStart && wEnd ? wEnd.getTime() - tStart.getTime() : 0;
   }
 
+  /* ── Downloads: photos + full PDF report ── */
+  const orderFileBase = () => safeFileName(activeOrder?.job_id || activeOrder?.order_id || activeOrder?.id);
+  const dt = (d: Date | null) => (d ? fmtDateTime(d) : '—');
+  const downloadGroup = (urls: string[] = [], label: string) =>
+    downloadAllFromUrls(urls.map((url, i) => ({ url, name: `${orderFileBase()}-${label}-${i + 1}` })));
+
+  const handleDownloadPdf = async () => {
+    if (!activeOrder || pdfBusy) return;
+    setPdfBusy(true);
+    setPdfError('');
+    try {
+      const o = activeOrder;
+      const ex: ExecRow | undefined = activeExec;
+      const rej = o.executive_response === 'rejected' ? getRejectionDetails(o) : null;
+      const comp = isComplaintOrder(o) ? getComplaintDetails(o) : null;
+      const loc = ex?.signature_latitude && ex?.signature_longitude
+        ? `${locationMap[o.id] ? `${locationMap[o.id]} ` : ''}(${Number(ex.signature_latitude).toFixed(5)}, ${Number(ex.signature_longitude).toFixed(5)})`
+        : '—';
+
+      const blob = await buildOrderDetailsPdf({
+        title: 'Execution Report',
+        subtitle: [o.job_id, o.order_id].filter(Boolean).join('  •  ') || o.id,
+        status: comp ? 'Completed - Complaint' : statusLabel(o.status),
+        sections: [
+          {
+            title: 'Order',
+            fields: [
+              { label: 'Job ID', value: o.job_id || '—' },
+              { label: 'Order ID', value: o.order_id || '—' },
+              { label: 'Invoice No', value: o.invoice_no || '—' },
+              { label: 'Invoice Date', value: o.invoice_date ? fmtDate(new Date(o.invoice_date)) : '—' },
+              { label: 'Product', value: o.product_name || '—' },
+              { label: 'SKU / Quantity', value: `${o.sku || '—'} / ${o.quantity || 1}` },
+              { label: 'Service', value: o.type_of_service || '—' },
+              { label: 'Scheduled', value: [o.scheduled_date ? fmtDate(new Date(o.scheduled_date)) : '', o.scheduled_time || ''].filter(Boolean).join(', ') || '—' },
+            ],
+          },
+          {
+            title: 'Customer & Location',
+            fields: [
+              { label: 'Customer', value: o.customer_name || 'N/A' },
+              { label: 'Phone', value: o.phone || '—' },
+              { label: 'Email', value: o.email || '—' },
+              { label: 'City / State / Pincode', value: [o.city, o.state, o.pincode].filter(Boolean).join(', ') || '—' },
+              { label: 'Address', value: o.address || '—' },
+              { label: 'Landmark', value: o.landmark || '—' },
+            ],
+          },
+          {
+            title: 'Execution',
+            fields: [
+              { label: 'Executor', value: o.assigned_executor_name || 'Unassigned' },
+              { label: 'Executive Response', value: responseLabel(o.executive_response) },
+              { label: 'Travel', value: `${fmtHuman(travelMs)}  (${fmtTime(tStart)} - ${fmtTime(tEnd)})` },
+              { label: 'Work', value: `${fmtHuman(workedMs)}  (${fmtTime(wStart)} - ${fmtTime(wEnd)})` },
+              { label: 'Paused', value: fmtHuman(pausedMs) },
+              { label: 'Total Duration', value: fmtHuman(totalJobMs) },
+              { label: 'Started', value: dt(wStart) },
+              { label: 'Completed', value: dt(wEnd) },
+              { label: 'Completion Location', value: loc },
+              { label: 'Signed On', value: ex?.signature_timestamp ? fmtDateTime(new Date(ex.signature_timestamp)) : '—' },
+            ],
+            notes: [
+              { label: 'Progress Updates', value: (ex?.progress_updates || []).map((u, i) => `${i + 1}. ${u}`).join('\n') },
+              { label: 'Execution Notes', value: ex?.execution_notes || '' },
+              { label: 'Admin Status Reason', value: o.status_reason || '' },
+            ],
+          },
+          ...(rej ? [{
+            title: 'Rejection',
+            fields: [
+              { label: 'Category', value: rej.category || '—' },
+              { label: 'Reason', value: rej.reason || '—' },
+              { label: 'Rescheduled To', value: rej.rescheduledDate ? isoToDDMMYYYY(rej.rescheduledDate) : '—' },
+              { label: 'Responded', value: o.responded_at ? fmtDateTime(new Date(o.responded_at)) : '—' },
+            ],
+            notes: [{ label: 'Notes', value: rej.notes || '' }],
+          }] : []),
+          ...(comp ? [{
+            title: 'Complaint',
+            fields: [
+              { label: 'Category', value: comp.category || 'Product Issue' },
+              { label: 'Issue', value: comp.reason || '—' },
+            ],
+            notes: [{ label: 'Notes', value: comp.notes || '' }],
+          }] : []),
+        ],
+        photoGroups: [
+          { title: 'Before Work', urls: ex?.before_photos || [] },
+          { title: 'After Completion', urls: ex?.after_photos || [] },
+          { title: 'Customer Signature', urls: ex?.signature_url ? [ex.signature_url] : [], contain: true },
+          { title: 'Complaint Photos', urls: comp?.images || [] },
+          { title: 'Premises Photo (Door locked)', urls: rej?.premisesImageUrl ? [rej.premisesImageUrl] : [], contain: true },
+        ],
+      });
+      saveBlob(blob, `Execution-Report-${orderFileBase()}.pdf`);
+    } catch (err) {
+      console.error('PDF generation failed:', err);
+      setPdfError('Could not create the PDF. Please try again.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   return (
     <div className="min-h-[calc(100vh-8rem)] w-full bg-[#f8fafc] font-sans text-gray-800 pb-16 overflow-x-hidden">
       {/* Lightbox */}
@@ -594,6 +705,12 @@ export default function ExecutionReportsPage() {
         <div className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 transition-all" onClick={() => setImgModal({ open: false, src: '', label: '' })}>
           <div className="relative max-w-5xl w-full" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => setImgModal({ open: false, src: '', label: '' })} className="absolute -top-12 right-0 p-2 text-white/70 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition-all"><X size={20} /></button>
+            <button
+              onClick={() => downloadFromUrl(imgModal.src, `${orderFileBase()}-${safeFileName(imgModal.label, 'photo')}`)}
+              className="absolute -top-12 right-12 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white/80 hover:text-white bg-white/10 hover:bg-white/20 rounded-full transition-all"
+            >
+              <Download size={15} /> Download
+            </button>
             <p className="text-sm font-bold text-white/70 text-center mb-3 uppercase tracking-wider">{imgModal.label}</p>
             <img src={imgModal.src} alt={imgModal.label} className="w-full max-h-[80vh] object-contain rounded-xl shadow-2xl" />
           </div>
@@ -908,8 +1025,23 @@ export default function ExecutionReportsPage() {
                   <h2 className="text-base sm:text-lg font-black text-gray-900 truncate">{activeOrder.customer_name || 'N/A'}</h2>
                 </div>
               </div>
-              <button onClick={closeModal} className="p-2 rounded-xl hover:bg-gray-100 text-gray-400 shrink-0"><X size={20} /></button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={handleDownloadPdf}
+                  disabled={pdfBusy}
+                  title="Download the full report with photos as PDF"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#8ED26B] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition hover:brightness-95 disabled:opacity-60"
+                >
+                  {pdfBusy ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
+                  <span className="hidden sm:inline">{pdfBusy ? 'Preparing PDF…' : 'Download PDF'}</span>
+                  <span className="sm:hidden">PDF</span>
+                </button>
+                <button onClick={() => { setPdfError(''); closeModal(); }} aria-label="Close" className="p-2 rounded-xl hover:bg-gray-100 text-gray-400"><X size={20} /></button>
+              </div>
             </div>
+            {pdfError && (
+              <div className="mx-4 sm:mx-6 mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-600">{pdfError}</div>
+            )}
 
             <div className="p-4 sm:p-6">
 
@@ -1240,22 +1372,56 @@ export default function ExecutionReportsPage() {
                     <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-4 flex items-center gap-1.5"><ImageIcon size={14} className="text-purple-500" /> Visual Proofs</h3>
 
                     <div className="mb-6">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase mb-2">Before Work</p>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <p className="text-[10px] font-bold text-gray-400 uppercase">Before Work</p>
+                        {activeExec?.before_photos && activeExec.before_photos.length > 0 && (
+                          <button onClick={() => downloadGroup(activeExec?.before_photos, 'before')} className="inline-flex items-center gap-1 text-xs font-bold text-[#4E9A2E] hover:underline">
+                            <Download size={13} /> Download all
+                          </button>
+                        )}
+                      </div>
                       {activeExec?.before_photos && activeExec.before_photos.length > 0 ? (
                         <div className="flex gap-3 overflow-x-auto pb-2 custom-scrollbar">
                           {activeExec?.before_photos?.map((src, i) => (
-                            <img key={i} src={src} alt="Before" className="w-28 h-28 shrink-0 rounded-xl object-cover border border-gray-200 cursor-pointer" onClick={() => setImgModal({ open: true, src, label: 'Before Condition' })} />
+                            <div key={i} className="relative w-28 h-28 shrink-0 group">
+                              <img src={src} alt="Before Work" className="w-28 h-28 rounded-xl object-cover border border-gray-200 cursor-pointer" onClick={() => setImgModal({ open: true, src, label: 'Before Condition' })} />
+                              <button
+                                onClick={() => downloadFromUrl(src, `${orderFileBase()}-before-${i + 1}`)}
+                                aria-label="Download photo"
+                                title="Download"
+                                className="absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-lg bg-white/95 text-gray-700 shadow border border-gray-200 hover:text-[#4E9A2E] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                              >
+                                <Download size={14} />
+                              </button>
+                            </div>
                           ))}
                         </div>
                       ) : <p className="text-xs text-gray-400 italic">No before photos uploaded.</p>}
                     </div>
 
                     <div>
-                      <p className="text-[10px] font-bold text-gray-400 uppercase mb-2">After Completion</p>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <p className="text-[10px] font-bold text-gray-400 uppercase">After Completion</p>
+                        {activeExec?.after_photos && activeExec.after_photos.length > 0 && (
+                          <button onClick={() => downloadGroup(activeExec?.after_photos, 'after')} className="inline-flex items-center gap-1 text-xs font-bold text-[#4E9A2E] hover:underline">
+                            <Download size={13} /> Download all
+                          </button>
+                        )}
+                      </div>
                       {activeExec?.after_photos && activeExec.after_photos.length > 0 ? (
                         <div className="flex gap-3 overflow-x-auto pb-2 custom-scrollbar">
                           {activeExec?.after_photos?.map((src, i) => (
-                            <img key={i} src={src} alt="After" className="w-28 h-28 shrink-0 rounded-xl object-cover border border-gray-200 cursor-pointer" onClick={() => setImgModal({ open: true, src, label: 'Finished Result' })} />
+                            <div key={i} className="relative w-28 h-28 shrink-0 group">
+                              <img src={src} alt="After Completion" className="w-28 h-28 rounded-xl object-cover border border-gray-200 cursor-pointer" onClick={() => setImgModal({ open: true, src, label: 'Finished Result' })} />
+                              <button
+                                onClick={() => downloadFromUrl(src, `${orderFileBase()}-after-${i + 1}`)}
+                                aria-label="Download photo"
+                                title="Download"
+                                className="absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-lg bg-white/95 text-gray-700 shadow border border-gray-200 hover:text-[#4E9A2E] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                              >
+                                <Download size={14} />
+                              </button>
+                            </div>
                           ))}
                         </div>
                       ) : <p className="text-xs text-gray-400 italic">No after photos uploaded.</p>}
@@ -1264,7 +1430,14 @@ export default function ExecutionReportsPage() {
 
                   {/* READ ONLY Signature */}
                   <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
-                    <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-1.5"><PenLine size={14} className="text-[#8ED26B]" /> Customer Signature</h3>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider flex items-center gap-1.5"><PenLine size={14} className="text-[#8ED26B]" /> Customer Signature</h3>
+                      {activeExec?.signature_url && (
+                        <button onClick={() => downloadFromUrl(activeExec.signature_url!, `${orderFileBase()}-signature`)} className="inline-flex items-center gap-1 text-xs font-bold text-[#4E9A2E] hover:underline">
+                          <Download size={13} /> Download
+                        </button>
+                      )}
+                    </div>
                     {activeExec?.signature_url ? (
                       <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 flex flex-col items-center justify-center">
                         <img src={activeExec.signature_url} alt="Signature" className="max-h-24 object-contain mix-blend-multiply" />

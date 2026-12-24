@@ -8,10 +8,39 @@ import {
   List, FileText, Wrench, Hammer, RefreshCcw, UserCheck, ClipboardCheck,
   Lock, RotateCcw, UserPlus, Settings, CheckSquare, UploadCloud, Camera, Clock, MapPin, Mic, Play,
   Hash, User, CalendarDays, PenLine, ImageIcon, Edit, Save, Activity, CheckCircle2, Video, AlertTriangle,
-  Filter, ClipboardList, XCircle, ChevronDown
+  Filter, ClipboardList, XCircle, ChevronDown, Download, FileDown
 } from 'lucide-react';
 import { UploadLimitNotice, UploadRemainingBadge, useFileUploadGuard } from '@/app/components/FileUploadHelper';
 import PageHeader from '@/app/components/portal/PageHeader';
+import { buildOrderDetailsPdf } from '@/app/utils/orderDetailsPdf';
+import { downloadFromUrl, downloadAllFromUrls, saveBlob, safeFileName } from '@/app/utils/downloadFile';
+
+/** Small ⬇ button placed over a photo / file tile. */
+function DownloadBadge({ url, name, className = '' }: { url: string; name: string; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); downloadFromUrl(url, name); }}
+      aria-label="Download"
+      title="Download"
+      className={`absolute top-1 right-1 z-[1] flex h-6 w-6 items-center justify-center rounded-md bg-white/95 text-gray-700 shadow border border-gray-200 hover:text-[#4E9A2E] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity ${className}`}
+    >
+      <Download size={12} />
+    </button>
+  );
+}
+
+/** Photo URLs a modular task update carries (multi-photo format, legacy single photo). */
+const taskPhotoUrlsOf = (remarks?: string | null): string[] => {
+  if (!remarks) return [];
+  const multi = remarks.match(/\[ProductPhotos:\s*(.*?)\]/);
+  if (multi) return multi[1].split('|').filter(Boolean);
+  const legacy = remarks.match(/\[Selfie:\s*(.*?)\]/);
+  return legacy ? [legacy[1]] : [];
+};
+const cleanTaskRemarks = (remarks?: string | null) =>
+  remarks ? remarks.replace(/\[ProductPhotos:\s*.*?\]\s*/g, '').replace(/\[Selfie:\s*.*?\]\s*/g, '').trim() : '';
+const isRealPhoto = (u?: string | null): u is string => !!u && u !== 'admin_override';
 
 // ══════════════════════════════════════════
 // Types & constants
@@ -98,6 +127,8 @@ function ModularAdminContent() {
   const [viewLogs, setViewLogs] = useState<any[]>([]);   
   const [viewTasks, setViewTasks] = useState<any[]>([]); 
   const [viewSnags, setViewSnags] = useState<any[]>([]); 
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
 
   const [closeTarget, setCloseTarget] = useState<any>(null);
   const [closing, setClosing] = useState(false);
@@ -636,6 +667,113 @@ function ModularAdminContent() {
     return `${formatDate(isoString)} at ${formatTime(isoString)}`;
   };
 
+  /* ── Downloads: project PDF + all photos ── */
+  const projectFileBase = () => safeFileName(viewProject?.job_id || viewProject?.id, 'project');
+
+  const collectProjectPhotos = () => {
+    const base = projectFileBase();
+    const out: { url: string; name: string }[] = [];
+    if (viewProject?.pm_signature_url) out.push({ url: resolveUrl(viewProject.pm_signature_url), name: `${base}-pm-signature` });
+    if (viewProject?.customer_ack_signature_url) out.push({ url: resolveUrl(viewProject.customer_ack_signature_url), name: `${base}-customer-signature` });
+    viewLogs.forEach((log) => {
+      const day = safeFileName(log.log_date, 'day');
+      if (isRealPhoto(log.selfie_url)) out.push({ url: log.selfie_url, name: `${base}-${day}-checkin-selfie` });
+      if (isRealPhoto(log.site_photo_url)) out.push({ url: log.site_photo_url, name: `${base}-${day}-site` });
+    });
+    viewTasks.forEach((task, ti) => {
+      taskPhotoUrlsOf(task.remarks).forEach((u, i) => out.push({ url: u, name: `${base}-task${ti + 1}-photo${i + 1}` }));
+      if (task.media_url) out.push({ url: task.media_url, name: `${base}-task${ti + 1}-${task.media_type === 'video' ? 'video' : 'site'}` });
+    });
+    return out;
+  };
+
+  const handleProjectPdf = async () => {
+    if (!viewProject || pdfBusy) return;
+    setPdfBusy(true);
+    setPdfError('');
+    try {
+      const p = viewProject;
+      const logLines = viewLogs.map((l) =>
+        `${formatDate(l.log_date)}: in ${formatTime(l.check_in_time) || '—'}, out ${l.check_out_time ? formatTime(l.check_out_time) : 'still checked in'}` +
+        (l.check_out_time ? ` (${getCheckInOutDuration(l.check_in_time, l.check_out_time)})` : '') +
+        (l.gps_latitude && l.gps_longitude ? ` — GPS ${Number(l.gps_latitude).toFixed(5)}, ${Number(l.gps_longitude).toFixed(5)}` : '')
+      ).join('\n');
+      const taskLines = viewTasks.map((t, i) => {
+        const r = cleanTaskRemarks(t.remarks);
+        return `${i + 1}. ${t.category || 'Task'} (${formatDate(t.created_at)})${r ? ` — ${r}` : ''}`;
+      }).join('\n');
+      const snagLines = viewSnags.map((sn) => `${sn.snag_visit_id || 'Snag'} (${formatDate(sn.created_at)}): ${sn.reason || ''}${sn.remarks ? ` — ${sn.remarks}` : ''}`).join('\n');
+      const docLines = viewDocs.map((d) => `${(d.doc_type || 'document').replace(/_/g, ' ')}: ${d.file_url}`).join('\n');
+
+      const taskPhotos = viewTasks.flatMap((t) => [
+        ...taskPhotoUrlsOf(t.remarks),
+        ...(t.media_url && t.media_type !== 'video' ? [t.media_url] : []),
+      ]);
+
+      const blob = await buildOrderDetailsPdf({
+        title: 'Modular Project Report',
+        subtitle: p.job_id || 'Pending assignment',
+        status: statusLabel(p.status),
+        sections: [
+          {
+            title: 'Project',
+            fields: [
+              { label: 'Job ID', value: p.job_id || '—' },
+              { label: 'Client', value: p.client || '—' },
+              { label: 'Status', value: statusLabel(p.status) },
+              { label: 'Scheduled', value: formatDate(p.scheduled_date) },
+              { label: 'Executor', value: p.assigned_executor_id || 'Unassigned' },
+              { label: 'Created', value: formatDateTime(p.created_at) || '—' },
+              ...(p.status === 'completed' ? [{ label: 'Total Duration', value: getDuration(p.created_at, p.updated_at, p.status) }] : []),
+              ...(p.pm_name ? [{ label: 'Project Manager', value: p.pm_name }] : []),
+            ],
+            notes: [
+              { label: 'Project Notes / Scope', value: p.project_details || '' },
+              { label: 'Rejection Reason', value: p.status === 'rejected' ? (p.rejection_reason || '') : '' },
+              { label: 'Admin Status Reason', value: p.status_reason || '' },
+            ],
+          },
+          {
+            title: 'Customer & Site',
+            fields: [
+              { label: 'Customer', value: p.customer_name || 'N/A' },
+              { label: 'Phone', value: p.phone || '—' },
+              { label: 'Email', value: p.email || '—' },
+              { label: 'City / State / Pincode', value: [p.city, p.state, p.pincode].filter(Boolean).join(', ') || '—' },
+              { label: 'Address', value: p.address || '—' },
+              { label: 'Landmark', value: p.landmark || '—' },
+            ],
+          },
+          {
+            title: 'Work Log',
+            fields: [
+              { label: 'Check-in Days', value: String(viewLogs.length) },
+              { label: 'Task Updates', value: String(viewTasks.length) },
+            ],
+            notes: [
+              { label: 'Daily Check-ins', value: logLines },
+              { label: 'Task Updates', value: taskLines },
+              { label: 'Snag / Revisit History', value: snagLines },
+              { label: 'Client Documents', value: docLines },
+            ],
+          },
+        ],
+        photoGroups: [
+          { title: 'PM Signature', urls: p.pm_signature_url ? [resolveUrl(p.pm_signature_url)] : [], contain: true },
+          { title: 'Customer Acknowledgement', urls: p.customer_ack_signature_url ? [resolveUrl(p.customer_ack_signature_url)] : [], contain: true },
+          { title: 'Check-in Photos', urls: viewLogs.flatMap((l) => [l.selfie_url, l.site_photo_url].filter(isRealPhoto)) },
+          { title: 'Task Photos', urls: taskPhotos },
+        ],
+      });
+      saveBlob(blob, `Modular-Report-${projectFileBase()}.pdf`);
+    } catch (err) {
+      console.error('PDF generation failed:', err);
+      setPdfError('Could not create the PDF. Please try again.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   if (!authChecked) return <Loader2 className="animate-spin mx-auto mt-20 text-[#8ED26B]" size={40} />;
 
   return (
@@ -967,10 +1105,32 @@ function ModularAdminContent() {
                   <h2 className="text-base sm:text-lg font-black text-gray-900 truncate">{viewProject.customer_name || 'N/A'}</h2>
                 </div>
               </div>
-              <button onClick={() => setViewProject(null)} className="p-2 rounded-xl hover:bg-gray-100 text-gray-400 shrink-0 transition-colors"><X size={20} /></button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => downloadAllFromUrls(collectProjectPhotos())}
+                  title="Download every photo, video and signature"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs sm:text-sm font-bold text-gray-700 shadow-sm transition hover:bg-gray-50"
+                >
+                  <Download size={15} /> <span className="hidden sm:inline">All Photos</span>
+                </button>
+                <button
+                  onClick={handleProjectPdf}
+                  disabled={pdfBusy}
+                  title="Download the full project report with photos as PDF"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#8ED26B] px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition hover:brightness-95 disabled:opacity-60"
+                >
+                  {pdfBusy ? <Loader2 size={15} className="animate-spin" /> : <FileDown size={15} />}
+                  <span className="hidden sm:inline">{pdfBusy ? 'Preparing PDF…' : 'Download PDF'}</span>
+                  <span className="sm:hidden">PDF</span>
+                </button>
+                <button onClick={() => { setViewProject(null); setPdfError(''); }} aria-label="Close" className="p-2 rounded-xl hover:bg-gray-100 text-gray-400 transition-colors"><X size={20} /></button>
+              </div>
             </div>
 
             <div className="p-4 sm:p-6 space-y-6 flex-1">
+              {pdfError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-600">{pdfError}</div>
+              )}
               
               {/* Rejection Alert Banner (if executor rejected) */}
               {viewProject.status === 'rejected' && viewProject.rejection_reason && (
@@ -1065,14 +1225,16 @@ function ModularAdminContent() {
                  {(viewProject.pm_signature_url || viewProject.customer_ack_signature_url) && (
                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5 pt-5 border-t border-gray-100">
                      {viewProject.pm_signature_url && (
-                       <div>
+                       <div className="relative group">
                          <p className="text-[10px] text-gray-400 font-bold uppercase mb-2 flex items-center gap-1.5"><PenLine size={12} className="text-gray-500" /> PM Signature</p>
+                         <DownloadBadge url={resolveUrl(viewProject.pm_signature_url)} name={`${projectFileBase()}-pm-signature`} className="top-7 right-2" />
                          <img src={resolveUrl(viewProject.pm_signature_url)} alt="PM Signature" className="h-24 w-full bg-gray-50 border border-gray-200 rounded-lg p-2 object-contain mix-blend-multiply" />
                        </div>
                      )}
                      {viewProject.customer_ack_signature_url && (
-                       <div>
+                       <div className="relative group">
                          <p className="text-[10px] text-gray-400 font-bold uppercase mb-2 flex items-center gap-1.5"><PenLine size={12} className="text-gray-500" /> Customer Acknowledgement</p>
+                         <DownloadBadge url={resolveUrl(viewProject.customer_ack_signature_url)} name={`${projectFileBase()}-customer-signature`} className="top-7 right-2" />
                          <img src={resolveUrl(viewProject.customer_ack_signature_url)} alt="Customer Signature" className="h-24 w-full bg-gray-50 border border-gray-200 rounded-lg p-2 object-contain mix-blend-multiply" />
                        </div>
                      )}
@@ -1088,11 +1250,21 @@ function ModularAdminContent() {
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {viewDocs.map(doc => (
-                      <a key={doc.id} href={doc.file_url} target="_blank" rel="noopener noreferrer"
-                        className="flex items-center gap-2.5 text-xs font-bold text-gray-700 bg-gray-50 border border-gray-200 rounded-xl p-3 hover:bg-gray-100 transition truncate">
-                        <FileText size={16} className="text-indigo-500 flex-shrink-0" />
-                        <span className="truncate capitalize">{doc.doc_type.replace(/_/g, ' ')}</span>
-                      </a>
+                      <div key={doc.id} className="flex items-center gap-1 bg-gray-50 border border-gray-200 rounded-xl hover:bg-gray-100 transition min-w-0">
+                        <a href={doc.file_url} target="_blank" rel="noopener noreferrer"
+                          className="flex flex-1 min-w-0 items-center gap-2.5 text-xs font-bold text-gray-700 p-3 truncate">
+                          <FileText size={16} className="text-indigo-500 flex-shrink-0" />
+                          <span className="truncate capitalize">{doc.doc_type.replace(/_/g, ' ')}</span>
+                        </a>
+                        <button
+                          onClick={() => downloadFromUrl(doc.file_url, `${projectFileBase()}-${safeFileName(doc.doc_type, 'document')}`)}
+                          aria-label="Download document"
+                          title="Download"
+                          className="mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-white hover:text-[#4E9A2E]"
+                        >
+                          <Download size={15} />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -1130,13 +1302,15 @@ function ModularAdminContent() {
                          </div>
                          <div className="flex gap-2 shrink-0 border-l border-gray-200 pl-4">
                            {log.selfie_url && log.selfie_url !== 'admin_override' && (
-                             <a href={log.selfie_url} target="_blank" rel="noopener noreferrer" className="block relative w-20 h-20 rounded-lg overflow-hidden border border-gray-200 shadow-sm hover:opacity-80 transition-opacity">
+                             <a href={log.selfie_url} target="_blank" rel="noopener noreferrer" className="group block relative w-20 h-20 rounded-lg overflow-hidden border border-gray-200 shadow-sm">
+                               <DownloadBadge url={log.selfie_url} name={`${projectFileBase()}-${safeFileName(log.log_date, 'day')}-checkin-selfie`} />
                                <img src={log.selfie_url} alt="Selfie" className="w-full h-full object-cover" />
                                <div className="absolute bottom-0 inset-x-0 bg-black/60 backdrop-blur-sm text-[8px] text-white text-center font-bold py-0.5">Selfie</div>
                              </a>
                            )}
                            {log.site_photo_url && log.site_photo_url !== 'admin_override' && (
-                             <a href={log.site_photo_url} target="_blank" rel="noopener noreferrer" className="block relative w-20 h-20 rounded-lg overflow-hidden border border-gray-200 shadow-sm hover:opacity-80 transition-opacity">
+                             <a href={log.site_photo_url} target="_blank" rel="noopener noreferrer" className="group block relative w-20 h-20 rounded-lg overflow-hidden border border-gray-200 shadow-sm">
+                               <DownloadBadge url={log.site_photo_url} name={`${projectFileBase()}-${safeFileName(log.log_date, 'day')}-site`} />
                                <img src={log.site_photo_url} alt="Site" className="w-full h-full object-cover" />
                                <div className="absolute bottom-0 inset-x-0 bg-black/60 backdrop-blur-sm text-[8px] text-white text-center font-bold py-0.5">Site</div>
                              </a>
@@ -1155,7 +1329,7 @@ function ModularAdminContent() {
                   <p className="text-xs text-gray-400 font-medium italic">No tasks recorded yet.</p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {viewTasks.map(task => {
+                    {viewTasks.map((task, taskIdx) => {
                       // Prefer the new multi-photo "ProductPhotos" format written by the
                       // carpenter execution page; fall back to the older single-photo
                       // "Selfie" format (still used by the admin's own manual task
@@ -1173,13 +1347,15 @@ function ModularAdminContent() {
                         <div key={task.id} className="flex gap-4 border border-gray-100 rounded-xl p-3 bg-gray-50/50 hover:bg-gray-50 transition-colors">
                            <div className="flex gap-1.5 shrink-0 flex-wrap max-w-[6.5rem]">
                              {taskPhotoUrls.map((url: string, idx: number) => (
-                               <a key={idx} href={url} target="_blank" rel="noopener noreferrer" className="block w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-black relative hover:opacity-90 transition-opacity">
+                               <a key={idx} href={url} target="_blank" rel="noopener noreferrer" className="group block w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-black relative">
+                                 <DownloadBadge url={url} name={`${projectFileBase()}-task${taskIdx + 1}-photo${idx + 1}`} className="h-5 w-5 top-0.5 right-0.5" />
                                  <img src={url} alt={`Product ${idx + 1}`} className="w-full h-full object-cover" />
                                  <div className="absolute bottom-0 inset-x-0 bg-black/60 backdrop-blur-sm text-[8px] text-white text-center font-bold py-[1px]">Photo</div>
                                </a>
                              ))}
                              {task.media_url && (
-                               <a href={task.media_url} target="_blank" rel="noopener noreferrer" className="block w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-black relative hover:opacity-90 transition-opacity">
+                               <a href={task.media_url} target="_blank" rel="noopener noreferrer" className="group block w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-black relative">
+                                  <DownloadBadge url={task.media_url} name={`${projectFileBase()}-task${taskIdx + 1}-${task.media_type === 'video' ? 'video' : 'site'}`} className="h-5 w-5 top-0.5 right-0.5" />
                                   {task.media_type === 'video' ? (
                                      <video src={task.media_url} className="w-full h-full object-cover opacity-80" />
                                   ) : (
